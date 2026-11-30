@@ -459,10 +459,31 @@ async def _binance_algo_create(c: Any, req: dict) -> dict:
         return result
 
 
-def _binance_algo_order(data: dict, symbol: str, market: Optional[Market]) -> Optional[TpSlOrder]:
+def _flag(value: Any) -> Optional[bool]:
+    return value.lower() == 'true' if isinstance(value, str) else None if value is None else bool(value)
+
+
+def binance_algo_opens(data: dict, *, no_reduce_only: bool = False) -> bool:
+    """Whether a Binance algo order opens a position (stop entry) rather than protecting one.
+
+    hedge: the order side matches the position side (BUY + LONG). one-way: an explicit reduceOnly=false without
+    closePosition. If the client sends TP/SL without reduceOnly (the ``_NO_REDUCE_ONLY_ATTR`` latch), one-way cannot
+    be told apart — treated as protection (previous behavior: the TP/SL does not disappear from tp_sl_orders).
+    """
+    if _flag(data.get('closePosition')):
+        return False
+    pos = str(data.get('positionSide') or '').upper()
+    side = str(data.get('side') or '').upper()
+    if pos in ('LONG', 'SHORT'):
+        return (pos == 'LONG') == (side == 'BUY')
+    return not no_reduce_only and _flag(data.get('reduceOnly')) is False
+
+
+def _binance_algo_order(data: dict, symbol: str, market: Optional[Market], *,
+                        no_reduce_only: bool = False) -> Optional[TpSlOrder]:
     kind = _BINANCE_TP_SL_TYPES.get(str(data.get('orderType') or data.get('type') or '').upper())
-    if kind is None:
-        return None
+    if kind is None or (kind == 'stop_loss' and binance_algo_opens(data, no_reduce_only=no_reduce_only)):
+        return None   # an opening STOP_MARKET is a stop entry (ex.trigger_orders), not a stop loss
     trigger = convert._f(data.get('triggerPrice'))
     qty = convert._f(data.get('quantity'))
     cs = market.contract_size if market is not None else 1.0
@@ -1082,6 +1103,10 @@ def _classify(exchange_id: str, o: dict) -> Optional[str]:
         kind = _BYBIT_STOP_TYPES.get(str(info.get('stopOrderType') or ''))
         if kind:
             return kind
+        if info.get('stopOrderType') in ('TrailingStop', 'TrailingProfit'):
+            # position trailing stop (trading-stop); with activePrice demo returns TrailingProfit —
+            # ex.trigger_orders, not TP/SL
+            return None
         if o.get('reduceOnly') and o.get('triggerPrice'):
             return 'take_profit' if tp else 'stop_loss' if sl else None
         return None
@@ -1183,7 +1208,7 @@ async def _list_binance(ex: 'Exchange', s: str, m: Market) -> list[TpSlOrder]:
     for d in rows:
         if d.get('symbol') != m.id:
             continue
-        order = _binance_algo_order(d, s, m)
+        order = _binance_algo_order(d, s, m, no_reduce_only=getattr(ex._ex, _NO_REDUCE_ONLY_ATTR, False))
         if order is not None:
             result.append(order)
     return result
@@ -1648,7 +1673,7 @@ async def tp_sl_order(ex: 'Exchange', symbol: str, order_id: str) -> TpSlOrder:
         algo = await ex._find_binance_algo(s, oid)
         if algo is not None:
             ex._binance_algo_ids.add(oid)
-            found = _binance_algo_order(algo, s, m)
+            found = _binance_algo_order(algo, s, m, no_reduce_only=getattr(ex._ex, _NO_REDUCE_ONLY_ATTR, False))
             if found is None:
                 raise OrderNotFound(f'algo order {oid} ({s}) is not a TP/SL', exchange=ex.name)
     elif ex._ex.id == 'okx':
@@ -1699,7 +1724,7 @@ async def tp_sl_order(ex: 'Exchange', symbol: str, order_id: str) -> TpSlOrder:
         if ex._ex.id == 'binance' and 'algoId' in info:
             # Algo API order (ccxt: type stop_market/take_profit_market, takeProfitPrice/
             # stopLossPrice = null) — the TP/SL kind from orderType in the Algo API response
-            found = _binance_algo_order(info, s, m)
+            found = _binance_algo_order(info, s, m, no_reduce_only=getattr(ex._ex, _NO_REDUCE_ONLY_ATTR, False))
         else:
             found = _wrap_listed(ex._ex.id, raw, m)
         if found is None:

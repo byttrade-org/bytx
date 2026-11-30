@@ -409,6 +409,51 @@ The same table in code, without network or keys: `bytx.exchange_info('okx')` →
 `ExchangeInfo(credentials=('api_key', 'secret', 'password'), markets=('spot', 'swap'), demo={...})`,
 `bytx.exchanges_info()` for all exchanges.
 
+## Conditional orders
+
+Native exchange conditional orders — a stop entry, a trailing stop and a spot OCO. They live on the exchange, so they
+keep working when the process is down. Position TP/SL stay with `set_tp_sl` / `place_tp_sl`.
+
+```python
+ex = create_exchange('binance', api_key=..., secret=..., demo=True)
+if ex.supports('stop_entry', trigger_by='mark'):
+    # opening stop: market when the mark price touches 72 000 (pass price= for a stop limit)
+    o = await ex.place_trigger_order('BTC/USDT', 'buy', trigger_price=72_000, trigger_by='mark',
+                                     size=0.01, client_id='brk1')
+# trailing stop closing the long: 1 % callback, activates at 75 000 (size=None — the whole position)
+t = await ex.place_trailing_stop('BTC/USDT', 'long', callback_pct=1.0, activation_price=75_000)
+
+spot = create_exchange('okx', market='spot', api_key=..., secret=..., password=..., demo=True)
+oco = await spot.place_oco('BTC/USDT', 'sell', size=0.01, take_profit_price=80_000, stop_price=65_000)
+```
+
+- Reading and cancel: `trigger_orders(symbol, kinds=)`, `trigger_order(symbol, id | client_id=)`,
+  `cancel_trigger_order(...)`, `oco_order(...)`, `cancel_oco(...)` (both legs). A `TriggerOrder` has `kind`
+  (`'stop_entry'` / `'trailing'`), `state` (`'open'` / `'triggered'` / `'canceled'`) and `fill_order_id` — the order
+  the trigger spawned, when its id differs.
+- `supports(feature, trigger_by=None)` answers without a request. Whatever the exchange cannot do (a feature, a
+  trigger price type, a percent vs price callback) or what is not yet verified on the exchange raises `NotSupported`
+  **before any request**; nothing is emulated (client-side algorithms are `ex.algos`).
+- A stop entry is opening only: `reduce_only=True` is a `ConfigError` — protect a position with `place_tp_sl`.
+- An unclear outcome (timeout, disconnect) is reconciled **without a resend**: by client id, and where the exchange
+  does not accept one on conditional orders (BingX perp, Gate stop entry, MEXC, Bybit trailing) — by matching fields.
+  Not found, or two identical candidates — `OrderStatusUnknown`, handled as in
+  [Unknown order outcome](#unknown-order-outcome).
+
+| Exchange | Stop entry (swap) | Trailing (swap) | Spot OCO |
+|---|---|---|---|
+| Binance | ok | ok | ok |
+| Bybit | ok | ok | — |
+| OKX | ok | ok | ok |
+| Bitget | ok | ok | — |
+| BingX | ok | ok | not verified |
+| Gate | ok | not verified | — |
+| KuCoin | not verified | — | not verified |
+| MEXC | not verified | not verified | — |
+
+`ok` — verified on the exchange's demo; `not verified` — implemented per the docs, raises `NotSupported`
+('not verified on the exchange') until a demo run; `—` — the exchange has no such order via the API.
+
 ## Spot
 
 `create_exchange(name, market='spot')` on Binance, Bybit, OKX and KuCoin follows each exchange's own documentation:

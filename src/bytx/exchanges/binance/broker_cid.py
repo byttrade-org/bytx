@@ -77,12 +77,13 @@ _PREFIX_RE = re.compile(r'^[.A-Z:/a-z0-9_-]{1,14}$')
 _NEUTRAL = 'bx-'
 
 # cid fields in the REQUEST: creation (POST) and addressing an existing order.
-_CREATE_KEYS = ('newClientOrderId', 'clientAlgoId')
-_LOOKUP_KEYS = ('origClientOrderId', 'clientAlgoId', 'cancelOrigClientOrderId')
+# Spot OCO (orderList/oco): the list and its legs — legs are attributed by their own clientOrderId (Broker docs)
+_CREATE_KEYS = ('newClientOrderId', 'clientAlgoId', 'listClientOrderId', 'aboveClientOrderId', 'belowClientOrderId')
+_LOOKUP_KEYS = ('origClientOrderId', 'clientAlgoId', 'cancelOrigClientOrderId', 'listClientOrderId')
 # cid fields in the RESPONSE (any nesting level).
 _RESPONSE_KEYS = frozenset({
     'clientOrderId', 'origClientOrderId', 'newClientOrderId', 'clientAlgoId',
-    'origClientAlgoId', 'cancelOrigClientOrderId',
+    'origClientAlgoId', 'cancelOrigClientOrderId', 'listClientOrderId',
 })
 # Binance «order not found» codes: -2013 Order does not exist, -2011 Unknown order sent.
 _NOT_FOUND_RE = re.compile(r'"code"\s*:\s*-20(?:11|13)(?!\d)')

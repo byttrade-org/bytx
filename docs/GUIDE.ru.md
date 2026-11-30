@@ -399,6 +399,50 @@ KuCoin sandbox) — свой лимитер IP: бан demo-хоста не де
 `ExchangeInfo(credentials=('api_key', 'secret', 'password'), markets=('spot', 'swap'), demo={...})`,
 `bytx.exchanges_info()` — для всех бирж.
 
+## Условные ордера
+
+Нативные условные ордера биржи — стоп-вход, трейлинг-стоп и OCO спота. Они живут на бирже и работают, даже если
+процесс упал. TP/SL позиции — по-прежнему `set_tp_sl` / `place_tp_sl`.
+
+```python
+ex = create_exchange('binance', api_key=..., secret=..., demo=True)
+if ex.supports('stop_entry', trigger_by='mark'):
+    # открывающий стоп: market при касании mark-ценой 72 000 (с price= — стоп-лимит)
+    o = await ex.place_trigger_order('BTC/USDT', 'buy', trigger_price=72_000, trigger_by='mark',
+                                     size=0.01, client_id='brk1')
+# трейлинг, закрывающий лонг: откат 1 %, активация на 75 000 (size=None — вся позиция)
+t = await ex.place_trailing_stop('BTC/USDT', 'long', callback_pct=1.0, activation_price=75_000)
+
+spot = create_exchange('okx', market='spot', api_key=..., secret=..., password=..., demo=True)
+oco = await spot.place_oco('BTC/USDT', 'sell', size=0.01, take_profit_price=80_000, stop_price=65_000)
+```
+
+- Чтение и отмена: `trigger_orders(symbol, kinds=)`, `trigger_order(symbol, id | client_id=)`,
+  `cancel_trigger_order(...)`, `oco_order(...)`, `cancel_oco(...)` (обе ноги). У `TriggerOrder` есть `kind`
+  (`'stop_entry'` / `'trailing'`), `state` (`'open'` / `'triggered'` / `'canceled'`) и `fill_order_id` — ордер,
+  порождённый срабатыванием, если у него другой id.
+- `supports(feature, trigger_by=None)` отвечает без запроса. Чего биржа не умеет (функция, тип цены триггера, откат
+  в процентах или в цене) или что ещё не проверено на бирже — `NotSupported` **до любого запроса**; эмуляции нет
+  (клиентские алгоритмы — `ex.algos`).
+- Стоп-вход — только открывающий: `reduce_only=True` — `ConfigError`, защита позиции — `place_tp_sl`.
+- Неясный исход (таймаут, обрыв) сверяется **без повторной отправки**: по client id, а где биржа его у условных
+  ордеров не принимает (перп BingX, стоп-вход Gate, MEXC, трейлинг Bybit) — по совпадению полей. Не нашли или два
+  одинаковых кандидата — `OrderStatusUnknown`, обработка — как в [Неизвестный исход ордера](#неизвестный-исход-ордера).
+
+| Биржа | Стоп-вход (swap) | Трейлинг (swap) | OCO спота |
+|---|---|---|---|
+| Binance | ok | ok | ok |
+| Bybit | ok | ok | — |
+| OKX | ok | ok | ok |
+| Bitget | ok | ok | — |
+| BingX | ok | ok | не проверено |
+| Gate | ok | не проверено | — |
+| KuCoin | не проверено | — | не проверено |
+| MEXC | не проверено | не проверено | — |
+
+`ok` — проверено на demo биржи; `не проверено` — сделано по докам, до demo-прогона даёт `NotSupported`
+('not verified on the exchange'); `—` — такого ордера через API у биржи нет.
+
 ## Спот
 
 `create_exchange(name, market='spot')` на Binance, Bybit, OKX и KuCoin работает по документации каждой биржи:

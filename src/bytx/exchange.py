@@ -69,7 +69,7 @@ from bytx.order_params import (
     owns,
     position_params,
 )
-from bytx import protection as _protection
+from bytx import conditional as _conditional, protection as _protection
 from bytx.protection import DeadManSwitch, RiskGuard, TpSlModifyResult, TpSlOrder, TriggerBy
 from bytx.trackers import OrderTracker, PositionTracker
 from bytx.transport import EXCHANGES, DemoArg, Proxy, build_ccxt, demo_env
@@ -2867,6 +2867,79 @@ class Exchange:
         """
         return await _protection.tp_sl_order(self, symbol, order_id)
 
+    # ─── native exchange conditional orders ───
+
+    def supports(self, feature: str, *, trigger_by: Optional[str] = None) -> bool:
+        """Whether the exchange supports 'stop_entry' / 'trailing' / 'oco' on the client's market (no network).
+        Not verified on the exchange — False: placing raises NotSupported 'not verified on the exchange'."""
+        return _conditional.supports(self, feature, trigger_by=trigger_by)
+
+    async def place_trigger_order(self, symbol: str, side: Side, *, trigger_price: float, trigger_by: str = 'last',
+                                  price: Optional[float] = None, size: Optional[float] = None,
+                                  notional: Optional[float] = None, contracts: Optional[float] = None,
+                                  reduce_only: bool = False, time_in_force: Optional[str] = None,
+                                  client_id: Optional[str] = None, position_side: Optional[str] = None,
+                                  reconcile: bool = True) -> '_conditional.TriggerOrder':
+        """Opening exchange stop order: when ``trigger_price`` is touched — market (no ``price``) or limit.
+
+        Whatever the exchange cannot do (trigger, kind) raises NotSupported before any request. An unclear outcome
+        is reconciled without a resend; if not found — OrderStatusUnknown. ``reduce_only=True`` raises ConfigError:
+        position protection is :meth:`place_tp_sl`.
+        """
+        return await _conditional.place_trigger_order(
+            self, symbol, side, trigger_price=trigger_price, trigger_by=trigger_by, price=price, size=size,
+            notional=notional, contracts=contracts, reduce_only=reduce_only, time_in_force=time_in_force,
+            client_id=client_id, position_side=position_side, reconcile=reconcile)
+
+    async def place_trailing_stop(self, symbol: str, position_side: str, *, callback_pct: Optional[float] = None,
+                                  callback: Optional[float] = None, activation_price: Optional[float] = None,
+                                  size: Optional[float] = None, trigger_by: str = 'last',
+                                  client_id: Optional[str] = None,
+                                  reconcile: bool = True) -> '_conditional.TriggerOrder':
+        """Exchange trailing stop closing the ``position_side`` position (``size`` None — the whole position).
+
+        Callback — ``callback_pct`` (%) or ``callback`` (price), exactly one; whatever the exchange cannot do
+        raises NotSupported.
+        """
+        return await _conditional.place_trailing_stop(
+            self, symbol, position_side, callback_pct=callback_pct, callback=callback,
+            activation_price=activation_price, size=size, trigger_by=trigger_by, client_id=client_id,
+            reconcile=reconcile)
+
+    async def place_oco(self, symbol: str, side: Side, *, size: float, take_profit_price: float, stop_price: float,
+                        stop_limit_price: Optional[float] = None, client_id: Optional[str] = None,
+                        reconcile: bool = True) -> '_conditional.OcoOrder':
+        """Exchange spot OCO: a take-profit limit + a stop in one request (a fill of one leg cancels the other)."""
+        return await _conditional.place_oco(self, symbol, side, size=size, take_profit_price=take_profit_price,
+                                            stop_price=stop_price, stop_limit_price=stop_limit_price,
+                                            client_id=client_id, reconcile=reconcile)
+
+    async def trigger_orders(self, symbol: Optional[str] = None, *,
+                             kinds: Optional[tuple[str, ...]] = None) -> list['_conditional.TriggerOrder']:
+        """Exchange stop entries and trailing stops awaiting their trigger (``kinds`` filters;
+        TP/SL — :meth:`tp_sl_orders`)."""
+        return await _conditional.trigger_orders(self, symbol, kinds=kinds)
+
+    async def trigger_order(self, symbol: str, order_id: Optional[str] = None, *,
+                            client_id: Optional[str] = None) -> '_conditional.TriggerOrder':
+        """One conditional order by exchange id or client id, in any status; not found raises OrderNotFound."""
+        return await _conditional.trigger_order(self, symbol, order_id, client_id=client_id)
+
+    async def cancel_trigger_order(self, symbol: str, order_id: Optional[str] = None, *,
+                                   client_id: Optional[str] = None) -> '_conditional.TriggerOrder':
+        """Cancels a conditional order by exchange id or client id."""
+        return await _conditional.cancel_trigger_order(self, symbol, order_id, client_id=client_id)
+
+    async def oco_order(self, symbol: str, order_id: Optional[str] = None, *,
+                        client_id: Optional[str] = None) -> '_conditional.OcoOrder':
+        """An OCO by list id or client id; not found raises OrderNotFound."""
+        return await _conditional.oco_order(self, symbol, order_id, client_id=client_id)
+
+    async def cancel_oco(self, symbol: str, order_id: Optional[str] = None, *,
+                         client_id: Optional[str] = None) -> '_conditional.OcoOrder':
+        """Cancels an OCO as a whole (both legs)."""
+        return await _conditional.cancel_oco(self, symbol, order_id, client_id=client_id)
+
     async def cancel_tp_sl(self, symbol: str, *, side: Optional[str] = None, kind: Optional[str] = None,
                            order_ids: Optional[list[str]] = None) -> int:
         """Cancels TP/SL (kind: 'take_profit' / 'stop_loss' / None for all). Returns the count.
@@ -3065,18 +3138,21 @@ class Exchange:
     def _spot_quote_buy(self, s: str, m: Any, notional: float, ref_price: Optional[float]) -> Optional[dict]:
         """Spot market buy for a quote amount with the exchange's own parameter: Binance ``quoteOrderQty``
         (if ``quoteOrderQtyMarketAllowed``), Bybit ``marketUnit=quoteCoin``, OKX ``tgtCcy=quote_ccy``, KuCoin
-        ``funds``. The amount is rounded down to the quote step (Binance quoteAssetPrecision, Bybit quotePrecision,
-        KuCoin quoteIncrement); below the minimum cost (NOTIONAL / minOrderAmt / minFunds, quoteMinSize) or, on OKX
-        without a minimum cost, below ``minSz`` at the reference price — :class:`OrderTooSmall`. Other exchanges —
-        None (converted to base)."""
+        ``funds``, Gate ``amount`` = quote amount (Spot Create an order: market buy). The amount is rounded down
+        to the quote step (Binance quoteAssetPrecision, Bybit quotePrecision, KuCoin quoteIncrement); below the minimum cost
+        (NOTIONAL / minOrderAmt / minFunds, quoteMinSize) or, on OKX without a minimum cost, below ``minSz`` at the
+        reference price — :class:`OrderTooSmall`. Other exchanges — None (converted to base)."""
         info = m.raw.get('info') or {}
         ex_id = self._ex.id
-        if ex_id not in ('binance', 'bybit', 'okx', 'kucoin', 'blofin') or \
+        if ex_id not in ('binance', 'bybit', 'okx', 'kucoin', 'blofin', 'gate') or \
                 (ex_id == 'binance' and info.get('quoteOrderQtyMarketAllowed') is False):
             return None
         step = {'binance': (m.raw.get('precision') or {}).get('quote'),
                 'bybit': (info.get('lotSizeFilter') or {}).get('quotePrecision'),
-                'kucoin': info.get('quoteIncrement')}.get(ex_id)
+                'kucoin': info.get('quoteIncrement'),
+                # Gate: the pair has no quote-amount precision — round down to the price step
+                # (ccxt cost_to_precision uses it too)
+                'gate': (m.raw.get('precision') or {}).get('price')}.get(ex_id)
         quote = Decimal(str(notional))
         if step and Decimal(str(step)) > 0:
             quote = (quote / Decimal(str(step))).to_integral_value(rounding=ROUND_DOWN) * Decimal(str(step))

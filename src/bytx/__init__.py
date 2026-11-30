@@ -15,6 +15,7 @@ _logger.disable('bytx')
 from bytx.exchange import Exchange, create_exchange
 from bytx.accounts import AccountConfig, AccountPool
 from bytx.protection import DeadManSwitch, RiskGuard, TpSlModifyResult, TpSlOrder
+from bytx.conditional import OcoOrder, TriggerOrder
 from bytx.streams import StateEvent, StreamConfig, Streams
 from bytx.net import MetricsSnapshot
 from bytx.trackers import OrderTracker, PositionTracker
@@ -67,6 +68,8 @@ __all__ = [
     'RiskGuard',
     'TpSlOrder',
     'TpSlModifyResult',
+    'TriggerOrder',
+    'OcoOrder',
     'StateEvent',
     'StreamConfig',
     'Streams',
