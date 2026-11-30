@@ -28,9 +28,12 @@ if TYPE_CHECKING:  # pragma: no cover
     from bytx.exchange import Exchange
 
 # the trading-stop docs do not name the trailing price source — last only (not confirmed, demo)
-TRIGGERS = {('swap', 'stop_entry'): ('last', 'mark', 'index'), ('swap', 'trailing'): ('last',)}
+# spot (spec §5.4): Place Order — triggerBy / triggerDirection are derivatives only, spot uses the last price
+TRIGGERS = {('swap', 'stop_entry'): ('last', 'mark', 'index'), ('swap', 'trailing'): ('last',),
+            ('spot', 'stop_entry'): ('last',)}
 SENDS_CLIENT_ID = {'trailing': False}
-register('bybit', 'swap', {'stop_entry': 'ok', 'trailing': 'ok'})   # verified on demo 2026-11-30 (hedge)
+register('bybit', 'swap', {'stop_entry': 'ok', 'trailing': 'ok'})   # demo 30.11: §8 passed (hedge)
+register('bybit', 'spot', {'stop_entry': 'ok'})   # demo 30.11: place, read, cancel
 
 _TRIGGER_BY = {'last': 'LastPrice', 'mark': 'MarkPrice', 'index': 'IndexPrice'}
 _BY = {v: k for k, v in _TRIGGER_BY.items()}
@@ -74,16 +77,23 @@ def parse(row: dict, symbol: str, market: Any) -> Optional[TriggerOrder]:
         filled=None, remaining=None, reduce_only=False, post_only=None, time_in_force=row.get('timeInForce') or None,
         trigger_price=convert._f(row.get('triggerPrice')) or None, fee=None, fee_currency=None,
         timestamp=_ms(row.get('createdTime')), raw=row, contracts=qty, kind='stop_entry',
-        trigger_by=_BY.get(str(row.get('triggerBy') or '')), position_side=pos, has_client_id=True, state=state)
+        # spot: triggerBy is empty in the response — triggers on the last price only
+        trigger_by=_BY.get(str(row.get('triggerBy') or '')) or (None if market is None or market.is_contract
+                                                                 else 'last'), position_side=pos, has_client_id=True, state=state)
 
 
 async def place_entry(ctx: Ctx) -> TriggerOrder:
     req = {'category': category(ctx.market.raw), 'symbol': ctx.market.id, 'side': ctx.side.capitalize(),
            'orderType': 'Limit' if ctx.price is not None else 'Market', 'qty': ctx.amount(),
-           'triggerPrice': ctx.px(ctx.trigger),
-           # stop entry: buy — on a breakout up, sell — down
-           'triggerDirection': 1 if ctx.side == 'buy' else 2,
-           'triggerBy': _TRIGGER_BY[ctx.trigger_by], 'positionIdx': _bybit_position_idx(ctx)}  # type: ignore[arg-type]
+           'triggerPrice': ctx.px(ctx.trigger)}
+    if ctx.market.is_contract:
+        # stop entry: a buy triggers on a breakout up, a sell — down
+        req.update(triggerDirection=1 if ctx.side == 'buy' else 2, triggerBy=_TRIGGER_BY[ctx.trigger_by],
+                   positionIdx=_bybit_position_idx(ctx))  # type: ignore[arg-type]
+    else:
+        req['orderFilter'] = 'StopOrder'
+        if ctx.price is None and ctx.side == 'buy':
+            req['marketUnit'] = 'baseCoin'   # a spot market buy takes qty in quote by default
     if ctx.price is not None:
         req['price'] = ctx.px(ctx.price)
         tif = (ctx.time_in_force or 'gtc').lower()
@@ -102,7 +112,10 @@ async def _find(ex: 'Exchange', s: str, order_id: Optional[str] = None,
     market = ex._ex.market(s)
     m = to_market(market, 'bybit')
     for ep in bybit_orders.ENDPOINTS:   # realtime (open + 500 closed) → history
-        resp = await ex._call(getattr(ex._ex, ep), bybit_orders.order_request(market, order_id, client_id))
+        req = bybit_orders.order_request(market, order_id, client_id)
+        if market.get('spot'):
+            req['orderFilter'] = 'StopOrder'
+        resp = await ex._call(getattr(ex._ex, ep), req)
         row = bybit_orders.find_row(resp, order_id, client_id)
         if row is not None:
             return parse(row, s, m)
@@ -178,6 +191,8 @@ def _scopes(ex: 'Exchange', s: Optional[str]) -> list[dict]:
     if s:
         m = ex._ex.market(s)
         return [{'category': category(m), 'symbol': m['id']}]
+    if ex.market_type == 'spot':
+        return [{'category': 'spot'}]
     coins = sorted({m.get('settle') for m in ex._ex.markets.values()
                     if m.get('swap') and m.get('linear') and m.get('settle')})
     return [{'category': 'linear', 'settleCoin': c} for c in coins]
@@ -185,7 +200,7 @@ def _scopes(ex: 'Exchange', s: Optional[str]) -> list[dict]:
 
 def _symbol(ex: 'Exchange', market_id: Any) -> Optional[str]:
     try:
-        sym = ex._ex.safe_symbol(market_id, None, None, 'swap')
+        sym = ex._ex.safe_symbol(market_id, None, None, 'spot' if ex.market_type == 'spot' else 'swap')
     except Exception:  # noqa: BLE001 — a foreign symbol outside the client's markets
         return None
     return sym if sym in ex._ex.markets else None
@@ -224,7 +239,7 @@ async def list_open(ex: 'Exchange', s: Optional[str]) -> list[TriggerOrder]:
             o = parse(row, sym, to_market(ex._ex.market(sym), 'bybit'))
             if o is not None and o.state == 'open':
                 out.append(o)
-    return out + await _trailings(ex, s)
+    return out if ex.market_type == 'spot' else out + await _trailings(ex, s)
 
 
 async def by_id(ex: 'Exchange', s: str, order_id: str) -> TriggerOrder:
@@ -250,7 +265,13 @@ async def cancel(ex: 'Exchange', s: str, order_id: Optional[str], client_id: Opt
                'trailingStop': '0'}   # trading-stop docs: 0 removes the trailing stop; the position TP/SL is untouched
         await ex._call(ex._ex.privatePostV5PositionTradingStop, req, safe=False)
     else:
-        await ex._call(ex._ex.private_post_v5_order_cancel,
-                       {'category': category(m), 'symbol': m['id'], 'orderId': o.id}, safe=False)
+        req = {'category': category(m), 'symbol': m['id'], 'orderId': o.id}
+        if m.get('spot'):
+            req['orderFilter'] = 'StopOrder'   # Cancel Order docs: on spot without it — Order (regular)
+        await ex._call(ex._ex.private_post_v5_order_cancel, req, safe=False)
     o.status, o.state = 'canceled', 'canceled'
     return o
+
+
+# WS: the order channel row matches REST (demo 2026-11-30)
+ws_parse = parse

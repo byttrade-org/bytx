@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from bytx import convert
 from bytx.conditional import Ctx, TriggerOrder, register
-from bytx.errors import ConfigError, ExchangeError, OrderNotFound
+from bytx.errors import ConfigError, ExchangeError, NotSupported, OrderNotFound
 from bytx.exchanges.gate.ccxt_fixes import TEXT_PREFIX, normalize_text, order_status
 from bytx.exchanges.gate.tp_sl import PRICE_TYPES, state as price_order_state
 from bytx.markets import to_market
@@ -31,8 +31,12 @@ from bytx.markets import to_market
 if TYPE_CHECKING:  # pragma: no cover
     from bytx.exchange import Exchange
 
-TRIGGERS = {('swap', 'stop_entry'): ('last', 'mark', 'index'), ('swap', 'trailing'): ('last', 'mark', 'index')}
-register('gate', 'swap', {'stop_entry': 'ok', 'trailing': 'unverified'})  # demo 2026-11-30: stop entry ok, trailing not yet
+# spot (spec §5.4): SpotPriceTrigger — only price / rule / expiration, no price type (last)
+TRIGGERS = {('swap', 'stop_entry'): ('last', 'mark', 'index'), ('swap', 'trailing'): ('last', 'mark', 'index'),
+            ('spot', 'stop_entry'): ('last',)}
+# testnet 30.11: the trailing fired (position closed by the exchange, trade_id); spot — place, read, cancel
+register('gate', 'swap', {'stop_entry': 'ok', 'trailing': 'ok'})
+register('gate', 'spot', {'stop_entry': 'ok'})
 SENDS_CLIENT_ID = {'stop_entry': False}
 
 TRAIL_PRICE_TYPES = {'last': 1, 'index': 2, 'mark': 3}   # CreateTrailOrder.price_type
@@ -99,11 +103,20 @@ def parse_price_order(d: dict, s: str, market: Any) -> Optional[TriggerOrder]:
         has_client_id=False, state=st, fill_order_id=fill)
 
 
+def check_entry(ctx: Ctx) -> None:
+    if not ctx.market.is_contract and ctx.side == 'buy' and ctx.price is None:
+        # SpotPricePutOrder.amount: for a market buy it is the quote amount (testnet 30.11 took 0.006 as USDT)
+        raise NotSupported('Gate spot: a triggered market buy is by USDT amount only, not in coins; '
+                           'set price (stop-limit)', exchange=ctx.ex.name)
+
+
 async def place_entry(ctx: Ctx) -> TriggerOrder:
     tif = 'ioc' if ctx.price is None else (ctx.time_in_force or 'gtc').lower()
     if tif not in ('gtc', 'ioc'):
         raise ConfigError(f'gate: stop entry time_in_force — gtc or ioc, not {ctx.time_in_force!r}',
                           exchange=ctx.ex.name)
+    if not ctx.market.is_contract:
+        return await _spot_place(ctx, tif)
     contracts = int(round(float(ctx.amount())))  # type: ignore[arg-type]
     initial = {'contract': ctx.market.id, 'size': contracts if ctx.side == 'buy' else -contracts,
                'price': '0' if ctx.price is None else ctx.px(ctx.price), 'tif': tif, 'reduce_only': False}
@@ -216,11 +229,15 @@ async def _trail_detail(ex: 'Exchange', s: str, oid: str) -> Optional[TriggerOrd
 # ─── reading, reconciliation, cancel ──────────────────────────────────────────
 
 async def list_open(ex: 'Exchange', s: Optional[str]) -> list[TriggerOrder]:
+    if ex.market_type == 'spot':
+        return await _spot_orders(ex, s, 'open')
     return [*await _price_orders(ex, s, 'open'), *await _trails(ex, s, False)]
 
 
 async def recent(ex: 'Exchange', s: str, kind: str) -> list[TriggerOrder]:
-    """Stop entry without a client id: pending + finished (it may have fired / been canceled during the timeout)."""
+    """Stop entry without a client id: pending + finished (it may have triggered / been cancelled during the timeout)."""
+    if ex.market_type == 'spot':
+        return [*await _spot_orders(ex, s, 'open'), *await _spot_orders(ex, s, 'finished')]
     return [*await _price_orders(ex, s, 'open'), *await _price_orders(ex, s, 'finished')]
 
 
@@ -237,11 +254,25 @@ async def by_client_id(ex: 'Exchange', s: str, client_id: str, kind: Optional[st
 
 async def by_id(ex: 'Exchange', s: str, order_id: str) -> TriggerOrder:
     oid = str(order_id)
+    if ex.market_type == 'spot':
+        try:
+            row = await ex._call(ex._ex.privateSpotGetPriceOrdersOrderId, {'order_id': oid})
+        except OrderNotFound:
+            row = None
+        o = parse_spot(row, s) if isinstance(row, dict) and row.get('market') == ex._ex.market(s)['id'] else None
+        if o is None:
+            raise OrderNotFound(f'conditional order {oid} ({s}) not found', exchange=ex.name)
+        return o
     if oid.isdigit():
         try:
             row = await ex._call(ex._ex.privateFuturesGetSettlePriceOrdersOrderId,
                                  {'settle': _settle(ex, s), 'order_id': oid})
         except OrderNotFound:
+            row = None
+        except ExchangeError as e:
+            # testnet 2026-11-30: a trailing id here gives 1034 AUTO_ORDER_NOT_FOUND, not 404: look in trail/detail
+            if 'AUTO_ORDER_NOT_FOUND' not in str(e):   # the label; code 1034 is not described in the docs
+                raise
             row = None
         if isinstance(row, dict) and (row.get('initial') or {}).get('contract') == ex._ex.market(s)['id'] \
                 and str(row.get('id')) == oid:
@@ -259,7 +290,9 @@ async def cancel(ex: 'Exchange', s: str, order_id: Optional[str], client_id: Opt
     o = await by_id(ex, s, order_id) if order_id else await by_client_id(ex, s, client_id, None)  # type: ignore
     if o is None:
         raise OrderNotFound(f'conditional order {s} client_id {client_id} not found', exchange=ex.name)
-    if o.kind == 'stop_entry':
+    if ex.market_type == 'spot':
+        await ex._call(ex._ex.privateSpotDeletePriceOrdersOrderId, {'order_id': o.id}, safe=False)
+    elif o.kind == 'stop_entry':
         await ex._call(ex._ex.privateFuturesDeleteSettlePriceOrdersOrderId,
                        {'settle': _settle(ex, s), 'order_id': o.id}, safe=False)
     else:
@@ -267,6 +300,64 @@ async def cancel(ex: 'Exchange', s: str, order_id: Optional[str], client_id: Opt
                                  {'settle': _settle(ex, s), 'id': int(o.id)}, safe=False), ex, 'trail/stop')
     o.status, o.state = 'canceled', 'canceled'
     return o
+
+
+# ─── spot: stop entry (spec §5.4) ─────────────────────────────────────────────
+# POST /spot/price_orders: market, trigger {price, rule ">=" / "<="}, put {type, side, price "0" for market, amount,
+# account normal, time_in_force gtc / ioc}; no client id (put.text is the source) — reconcile by fields. testnet 30.11:
+# status open / canceled; expiration is not sent (optional since v4.106.17).
+
+_SPOT_STATE = {'open': 'open', 'finish': 'triggered', 'finished': 'triggered', 'cancelled': 'canceled',
+               'canceled': 'canceled', 'expired': 'canceled', 'failed': 'canceled'}
+
+
+def parse_spot(d: dict, s: str) -> Optional[TriggerOrder]:
+    put = d.get('put') if isinstance(d.get('put'), dict) else {}
+    trigger = d.get('trigger') if isinstance(d.get('trigger'), dict) else {}
+    side = str(put.get('side') or '').lower()
+    if side not in ('buy', 'sell'):
+        return None
+    limit = str(put.get('type') or '').lower() == 'limit'
+    # for a market buy, amount is the quote amount, not the size
+    qty = convert._f(put.get('amount')) if limit or side == 'sell' else None
+    state = _SPOT_STATE.get(str(d.get('status') or '').lower(), 'open')
+    fill = str(d.get('fired_order_id') or '')
+    return TriggerOrder(
+        id=str(d.get('id') or ''), client_id=None, symbol=s, side=side, type='limit' if limit else 'market',  # type: ignore
+        status={'open': 'open', 'triggered': 'closed', 'canceled': 'canceled'}[state],  # type: ignore[arg-type]
+        price=convert._f(put.get('price')) or None if limit else None, average=None, size=qty, filled=None,
+        remaining=None, reduce_only=False, post_only=None, time_in_force=put.get('time_in_force') or None,
+        trigger_price=convert._f(trigger.get('price')) or None, fee=None, fee_currency=None,
+        timestamp=_ms(d.get('ctime')), raw=d, contracts=qty, kind='stop_entry', trigger_by='last',
+        has_client_id=False, state=state, fill_order_id=fill if fill not in ('', '0') else None)
+
+
+async def _spot_place(ctx: Ctx, tif: str) -> TriggerOrder:
+    req = {'market': ctx.market.id,
+           'trigger': {'price': ctx.px(ctx.trigger), 'rule': '>=' if ctx.side == 'buy' else '<='},
+           'put': {'type': 'limit' if ctx.price is not None else 'market', 'side': ctx.side,
+                   'price': ctx.px(ctx.price) if ctx.price is not None else '0', 'amount': ctx.amount(),
+                   'account': 'normal', 'time_in_force': tif}}
+    resp = await ctx.ex._call(ctx.c.privateSpotPostPriceOrders, req, safe=False)
+    data = resp if isinstance(resp, dict) else {}
+    o = parse_spot({**req, 'status': 'open', **data}, ctx.symbol)
+    assert o is not None
+    return o
+
+
+async def _spot_orders(ex: 'Exchange', s: Optional[str], status: str) -> list[TriggerOrder]:
+    params: dict = {'status': status}
+    if s:
+        params['market'] = ex._ex.market(s)['id']
+    rows = await ex._call(ex._ex.privateSpotGetPriceOrders, params)
+    out = []
+    for d in rows if isinstance(rows, list) else []:
+        ms = (getattr(ex._ex, 'markets_by_id', None) or {}).get(str(d.get('market'))) or []
+        sym = next((m['symbol'] for m in ms if m.get('spot')), None)
+        o = parse_spot(d, sym) if sym and (not s or sym == s) else None
+        if o is not None:
+            out.append(o)
+    return out
 
 
 __all__ = ['SENDS_CLIENT_ID', 'TRAIL_PRICE_TYPES', 'TRIGGERS', 'parse_price_order', 'parse_trail']

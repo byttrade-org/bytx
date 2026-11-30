@@ -14,6 +14,11 @@ One module for two ccxt ids: 'kucoinfutures' (market 'swap') and 'kucoin' (marke
   (trigger), ``limitPrice`` (stop leg limit, required), ``clientOid`` required. Lookup
   ``GET /api/v3/oco/client-order/{clientOid}`` (api-3470358), by id — ``GET /api/v3/oco/order/details/{orderId}``
   (api-3470359, with legs), cancel — ``DELETE /api/v3/oco/order/{orderId}`` (api-3470354, asynchronous).
+- Spot, stop entry (spec §5.4): Add Stop Order ``POST /api/v1/stop-order`` (api-3470334) — ``type``, ``stopPrice``,
+  ``size``, ``price`` + ``timeInForce`` for limit, ``clientOid``. The request has no ``stop`` (loss / entry) parameter —
+  the exchange infers the direction from stopPrice versus the price (inferred, ⚠ not confirmed), no price source (last).
+  List ``GET /api/v1/stop-order`` (NEW / TRIGGERED), by id ``GET /api/v1/stop-order/{orderId}``, by clientOid
+  ``…/queryOrderByClientOid`` (array), cancel ``DELETE /api/v1/stop-order/{orderId}``. No demo — "not verified".
 - Broker tag — the KC-API-PARTNER* headers on every private REST request (set by the transport, ``net/_sig``).
 """
 from __future__ import annotations
@@ -30,9 +35,9 @@ from bytx.types import Order
 if TYPE_CHECKING:  # pragma: no cover
     from bytx.exchange import Exchange
 
-TRIGGERS = {('swap', 'stop_entry'): ('last', 'mark', 'index')}
+TRIGGERS = {('swap', 'stop_entry'): ('last', 'mark', 'index'), ('spot', 'stop_entry'): ('last',)}
 register('kucoin', 'swap', {'stop_entry': 'unverified'})
-register('kucoin', 'spot', {'oco': 'unverified'})
+register('kucoin', 'spot', {'oco': 'unverified', 'stop_entry': 'unverified'})
 
 _PRICE_TYPE = {'last': 'TP', 'mark': 'MP', 'index': 'IP'}
 _BY = {v: k for k, v in _PRICE_TYPE.items()}
@@ -76,6 +81,8 @@ def _parse(ex: 'Exchange', d: Any, s: str) -> Optional[TriggerOrder]:
 
 
 async def place_entry(ctx: Ctx) -> TriggerOrder:
+    if ctx.ex.market_type == 'spot':
+        return await _spot_place(ctx)
     req: dict = {'clientOid': ctx.client_id, 'side': ctx.side, 'symbol': ctx.market.id,
                  'type': 'limit' if ctx.price is not None else 'market', 'size': int(float(ctx.amount())),  # type: ignore[arg-type]
                  'stop': 'up' if ctx.side == 'buy' else 'down', 'stopPrice': ctx.px(ctx.trigger),
@@ -95,7 +102,9 @@ async def place_entry(ctx: Ctx) -> TriggerOrder:
 
 
 async def list_open(ex: 'Exchange', s: Optional[str]) -> list[TriggerOrder]:
-    # Get Stop Order List — only untriggered stops; pages currentPage / pageSize <= 1000
+    if ex.market_type == 'spot':
+        return await _spot_list(ex, s)
+    # Get Stop Order List — untriggered stops only; pages currentPage / pageSize <= 1000
     from bytx.exchanges.kucoin.orders import open_rows
     request = {'symbol': ex._ex.market(s)['id']} if s else {}
     rows = await open_rows(lambda req: ex._call(ex._ex.futuresPrivateGetStopOrders, req), request)
@@ -114,6 +123,14 @@ async def list_open(ex: 'Exchange', s: Optional[str]) -> list[TriggerOrder]:
 
 
 async def by_client_id(ex: 'Exchange', s: str, client_id: str, kind: Optional[str]) -> Optional[TriggerOrder]:
+    if ex.market_type == 'spot':
+        try:
+            resp = await ex._call(ex._ex.privateGetStopOrderQueryOrderByClientOid,
+                                  {'clientOid': client_id, 'symbol': ex._ex.market(s)['id']})
+        except OrderNotFound:
+            return None
+        rows = _data(resp)
+        return next((o for d in (rows if isinstance(rows, list) else []) if (o := _spot_parse(ex, d, s))), None)
     try:
         resp = await ex._call(ex._ex.futuresPrivateGetOrdersByClientOid, {'clientOid': client_id})
     except OrderNotFound:
@@ -122,11 +139,13 @@ async def by_client_id(ex: 'Exchange', s: str, client_id: str, kind: Optional[st
 
 
 async def by_id(ex: 'Exchange', s: str, order_id: str) -> TriggerOrder:
+    spot = ex.market_type == 'spot'
+    fn = ex._ex.privateGetStopOrderOrderId if spot else ex._ex.futuresPrivateGetOrdersOrderId
     try:
-        resp = await ex._call(ex._ex.futuresPrivateGetOrdersOrderId, {'orderId': str(order_id)})
+        resp = await ex._call(fn, {'orderId': str(order_id)})
     except OrderNotFound:
         resp = None
-    o = _parse(ex, _data(resp), s)
+    o = (_spot_parse if spot else _parse)(ex, _data(resp), s)
     if o is None:
         raise OrderNotFound(f'conditional order {order_id} ({s}) not found', exchange=ex.name)
     return o
@@ -137,7 +156,8 @@ async def cancel(ex: 'Exchange', s: str, order_id: Optional[str], client_id: Opt
     o = await by_id(ex, s, order_id) if order_id else await by_client_id(ex, s, client_id, None)  # type: ignore[arg-type]
     if o is None:
         raise OrderNotFound(f'conditional order {s} client_id {client_id} not found', exchange=ex.name)
-    await ex._call(ex._ex.futuresPrivateDeleteOrdersOrderId, {'orderId': o.id}, safe=False)
+    fn = ex._ex.privateDeleteStopOrderOrderId if ex.market_type == 'spot' else ex._ex.futuresPrivateDeleteOrdersOrderId
+    await ex._call(fn, {'orderId': o.id}, safe=False)
     o.status, o.state = 'canceled', 'canceled'
     return o
 
@@ -146,6 +166,67 @@ async def cancel(ex: 'Exchange', s: str, order_id: Optional[str], client_id: Opt
 
 _OCO_STATE = {'NEW': 'open', 'TRIGGERED': 'open', 'DONE': 'done', 'CANCELLED': 'canceled', 'CANCELED': 'canceled'}
 _LEG_STATUS = {'NEW': 'open', 'TRIGGERED': 'open', 'DONE': 'closed', 'CANCELLED': 'canceled', 'CANCELED': 'canceled'}
+
+
+# ─── spot: stop entry ─────────────────────────────────────────────────────────
+
+_SPOT_PAGE = 500    # Get Stop Orders List: pageSize 10–500
+_SPOT_PAGES = 10
+
+
+def parse_spot(d: dict, symbol: str) -> Optional[TriggerOrder]:
+    """A spot stop order row → stop entry; OCO and other kinds (stop ≠ loss / entry) — None."""
+    if str(d.get('stop') or 'loss').lower() not in ('loss', 'entry'):
+        return None
+    otype = str(d.get('type') or 'market').lower()
+    state = 'triggered' if str(d.get('status') or '').upper() == 'TRIGGERED' or d.get('stopTriggerTime') else 'open'
+    size = convert._f(d.get('size')) or None
+    return TriggerOrder(
+        id=str(d.get('id') or d.get('orderId') or ''), client_id=d.get('clientOid') or None, symbol=symbol,
+        side=str(d.get('side') or '').lower() or None, type='limit' if otype == 'limit' else 'market',  # type: ignore
+        status='closed' if state == 'triggered' else 'open', price=convert._f(d.get('price')) or None
+        if otype == 'limit' else None, average=None, size=size, filled=None, remaining=None, reduce_only=False,
+        post_only=None, time_in_force=d.get('timeInForce') or None, trigger_price=convert._f(d.get('stopPrice')) or None,
+        fee=None, fee_currency=None, timestamp=d.get('createdAt'), raw=d, contracts=size, kind='stop_entry',
+        trigger_by='last', has_client_id=True, state=state)
+
+
+def _spot_parse(ex: 'Exchange', d: Any, s: str) -> Optional[TriggerOrder]:
+    if not isinstance(d, dict) or d.get('symbol') != ex._ex.market(s)['id']:
+        return None
+    return parse_spot(d, s)
+
+
+async def _spot_place(ctx: Ctx) -> TriggerOrder:
+    req: dict = {'clientOid': ctx.client_id, 'side': ctx.side, 'symbol': ctx.market.id,
+                 'type': 'limit' if ctx.price is not None else 'market', 'size': ctx.amount(),
+                 'stopPrice': ctx.px(ctx.trigger), 'tradeType': 'TRADE'}
+    if ctx.price is not None:
+        req['price'] = ctx.px(ctx.price)
+        req['timeInForce'] = (ctx.time_in_force or 'GTC').upper()
+    resp = await ctx.ex._call(ctx.c.privatePostStopOrder, req, safe=False)
+    data = _data(resp) or {}
+    return ctx.order(id=str(data.get('orderId') or ''), client_id=ctx.client_id, raw={**req, **data})
+
+
+async def _spot_list(ex: 'Exchange', s: Optional[str]) -> list[TriggerOrder]:
+    out: list[TriggerOrder] = []
+    for page in range(1, _SPOT_PAGES + 1):
+        req: dict = {'currentPage': page, 'pageSize': _SPOT_PAGE, 'tradeType': 'TRADE'}
+        if s:
+            req['symbol'] = ex._ex.market(s)['id']
+        data = _data(await ex._call(ex._ex.privateGetStopOrder, req))
+        items = (data.get('items') or []) if isinstance(data, dict) else []
+        for d in items:
+            ms = (getattr(ex._ex, 'markets_by_id', None) or {}).get(str(d.get('symbol'))) or []
+            sym = next((m['symbol'] for m in ms if m.get('spot')), None)
+            o = parse_spot(d, sym) if sym and (not s or sym == s) else None
+            if o is not None and o.state == 'open':
+                out.append(o)
+        total = convert._f(data.get('totalPage')) if isinstance(data, dict) else None
+        if not items or (total is not None and page >= total) or (total is None and len(items) < _SPOT_PAGE):
+            break
+    return out
 
 
 def check_oco(ctx: Ctx) -> None:

@@ -425,23 +425,29 @@ oco = await spot.place_oco('BTC/USDT', 'sell', size=0.01, take_profit_price=80_0
   в процентах или в цене) или что ещё не проверено на бирже — `NotSupported` **до любого запроса**; эмуляции нет
   (клиентские алгоритмы — `ex.algos`).
 - Стоп-вход — только открывающий: `reduce_only=True` — `ConfigError`, защита позиции — `place_tp_sl`.
+- Стоп-вход на споте: `spot.place_trigger_order('ETH/USDT', 'buy', trigger_price=..., size=...)` — покупка на пробой
+  вверх, триггер — последняя цена. OKX и Gate принимают рыночную покупку по триггеру только на сумму в котируемой
+  валюте, поэтому там market-покупка — `NotSupported`: задайте `price=` (стоп-лимит).
+- По WebSocket: `ex.stream.trigger_orders()` отдаёт `TriggerOrder` при постановке, срабатывании и снятии — Binance,
+  Bybit, OKX (стоп-вход), Bitget. На остальных — `NotSupported`: читайте `trigger_orders()` по REST.
 - Неясный исход (таймаут, обрыв) сверяется **без повторной отправки**: по client id, а где биржа его у условных
   ордеров не принимает (перп BingX, стоп-вход Gate, MEXC, трейлинг Bybit) — по совпадению полей. Не нашли или два
   одинаковых кандидата — `OrderStatusUnknown`, обработка — как в [Неизвестный исход ордера](#неизвестный-исход-ордера).
 
-| Биржа | Стоп-вход (swap) | Трейлинг (swap) | OCO спота |
-|---|---|---|---|
-| Binance | ok | ok | ok |
-| Bybit | ok | ok | — |
-| OKX | ok | ok | ok |
-| Bitget | ok | ok | — |
-| BingX | ok | ok | не проверено |
-| Gate | ok | не проверено | — |
-| KuCoin | не проверено | — | не проверено |
-| MEXC | не проверено | не проверено | — |
+| Биржа | Стоп-вход (swap) | Трейлинг (swap) | OCO спота | Стоп-вход спота |
+|---|---|---|---|---|
+| Binance | ok | ok | ok | ok |
+| Bybit | ok | ok | — | ok |
+| OKX | ok | ok | ok | ok |
+| Bitget | ok | ok | — | ok |
+| BingX | ok | ok | не проверено | не сделано |
+| Gate | ok | ok | — | ok |
+| KuCoin | не проверено | — | не проверено | не проверено |
+| MEXC | не проверено | не проверено | — | не сделано |
 
 `ok` — проверено на demo биржи; `не проверено` — сделано по докам, до demo-прогона даёт `NotSupported`
-('not verified on the exchange'); `—` — такого ордера через API у биржи нет.
+('not verified on the exchange'); `—` — такого ордера через API у биржи нет; `не сделано` — в bytx пока нет
+(`NotSupported`). Gate проверен на его TestNet.
 
 ## Спот
 

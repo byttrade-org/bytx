@@ -11,10 +11,14 @@
 - Cancel: ``cancel-plan-order`` with the order's planType; for trailing the cancel docs list only ``moving_plan``
   ("trailing order") — ⚠ not confirmed: ``track_plan`` first (as on the order), if not removed and still alive —
   ``moving_plan``.
-- Spot: there is no separate OCO method — not registered (core NotSupported).
+- Spot: there is no separate OCO method — not registered (core NotSupported). Stop entry (spec §5.4) —
+  ``POST /api/v2/spot/trade/place-plan-order`` (``planType=amount`` — amount in the base coin, ``executePrice`` for limit);
+  the ``current-plan-order`` / ``history-plan-order`` lists (window <= 90 days) have no id filter — we scan them;
+  cancel via ``cancel-plan-order`` by orderId. Demo rows 2026-11-30: ``planType`` AMOUNT, status live / cancelled.
 """
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING, Any, Optional
 
 from bytx import convert, outcome
@@ -28,8 +32,10 @@ from bytx.protection import _BITGET_PLAN_PAGE, _BITGET_PLAN_PAGES, _bitget_produ
 if TYPE_CHECKING:  # pragma: no cover
     from bytx.exchange import Exchange
 
-TRIGGERS = {('swap', 'stop_entry'): ('last', 'mark'), ('swap', 'trailing'): ('last', 'mark')}
-register('bitget', 'swap', {'stop_entry': 'ok', 'trailing': 'ok'})   # verified on demo 2026-11-30
+TRIGGERS = {('swap', 'stop_entry'): ('last', 'mark'), ('swap', 'trailing'): ('last', 'mark'),
+            ('spot', 'stop_entry'): ('last', 'mark')}
+register('bitget', 'swap', {'stop_entry': 'ok', 'trailing': 'ok'})   # demo 30.11: §8 passed
+register('bitget', 'spot', {'stop_entry': 'ok'})   # demo 30.11: place, read, cancel
 
 _BY = {v: k for k, v in TRIGGER_TYPES.items()}
 _PLAN = {'stop_entry': 'normal_plan', 'trailing': 'track_plan'}
@@ -72,6 +78,18 @@ def parse(d: dict, symbol: str, market: Any) -> Optional[TriggerOrder]:
         fill_order_id=str(d.get('executeOrderId') or '') or None)
 
 
+# WS orders-algo (demo 2026-11-30): planType is a short code, the status is in status, not planStatus
+_WS_PLAN = {'pl': 'normal_plan', 'track': 'track_plan', 'moving_plan': 'track_plan'}
+
+
+def ws_parse(info: dict, symbol: str, market: Any) -> Optional[TriggerOrder]:
+    """An orders-algo channel row → TriggerOrder (fields are mapped to REST)."""
+    d = dict(info)
+    d['planType'] = _WS_PLAN.get(str(d.get('planType') or ''), d.get('planType'))
+    d.setdefault('planStatus', d.get('status'))
+    return parse(d, symbol, market)
+
+
 # ─── placement ────────────────────────────────────────────────────────────────
 
 def _base(ctx: Ctx, plan: str) -> dict:
@@ -92,6 +110,8 @@ async def place_entry(ctx: Ctx) -> TriggerOrder:
     if ctx.time_in_force is not None:
         raise NotSupported('Bitget: time_in_force for a plan order is not described in the Place Trigger Order docs',
                            exchange=ctx.ex.name)
+    if not ctx.market.is_contract:
+        return await _spot_place(ctx)
     req = {**_base(ctx, 'normal_plan'), 'triggerPrice': ctx.px(ctx.trigger), 'side': ctx.side,
            'orderType': 'limit' if ctx.price is not None else 'market'}
     if ctx.price is not None:
@@ -147,6 +167,8 @@ def _parse(ex: 'Exchange', d: dict, s: str) -> Optional[TriggerOrder]:
 
 
 async def list_open(ex: 'Exchange', s: Optional[str]) -> list[TriggerOrder]:
+    if ex.market_type == 'spot':
+        return [o for o in await _spot_rows(ex, s, history=False) if o.state == 'open']
     m = to_market(ex._ex.market(s), 'bitget') if s else None
     out: list[TriggerOrder] = []
     for plan in _PLAN.values():
@@ -190,11 +212,16 @@ async def _find(ex: 'Exchange', s: str, key: str, value: str, kind: Optional[str
 
 
 async def by_client_id(ex: 'Exchange', s: str, client_id: str, kind: Optional[str]) -> Optional[TriggerOrder]:
+    if ex.market_type == 'spot':
+        return await _spot_find(ex, s, lambda o: o.client_id == client_id)
     return await _find(ex, s, 'clientOid', client_id, kind)
 
 
 async def by_id(ex: 'Exchange', s: str, order_id: str) -> TriggerOrder:
-    o = await _find(ex, s, 'orderId', str(order_id), None)
+    if ex.market_type == 'spot':
+        o = await _spot_find(ex, s, lambda o: o.id == str(order_id))
+    else:
+        o = await _find(ex, s, 'orderId', str(order_id), None)
     if o is None:
         raise OrderNotFound(f'conditional order {order_id} ({s}) not found', exchange=ex.name)
     return o
@@ -208,7 +235,14 @@ async def cancel(ex: 'Exchange', s: str, order_id: Optional[str], client_id: Opt
     if o is None:
         raise OrderNotFound(f'conditional order {s} client_id {client_id} not found', exchange=ex.name)
     if o.state != 'open':
-        raise OrderNotFound(f'bitget plan order {o.id}: no longer awaiting its trigger ({o.state})', exchange=ex.name)
+        raise OrderNotFound(f'bitget plan order {o.id}: no longer waiting for the trigger ({o.state})', exchange=ex.name)
+    if ex.market_type == 'spot':
+        resp = await ex._call(ex._ex.privateSpotPostV2SpotTradeCancelPlanOrder, {'orderId': o.id}, safe=False)
+        data = resp.get('data') if isinstance(resp, dict) else None
+        if not (isinstance(data, dict) and data.get('result') == 'success'):
+            raise ExchangeError(f'bitget spot cancel-plan-order {o.id}: {data}', exchange=ex.name)
+        o.status, o.state = 'canceled', 'canceled'
+        return o
     m = to_market(ex._ex.market(s), 'bitget')
     # demo 2026-11-04 (demo_cancel_lists.json): a different planType — code 00000, both lists empty, the order is alive
     plans = [_PLAN[o.kind]] + (['moving_plan'] if o.kind == 'trailing' else [])
@@ -240,3 +274,78 @@ async def cancel(ex: 'Exchange', s: str, order_id: Optional[str], client_id: Opt
             break
     raise ExchangeError(f'bitget cancel-plan-order {o.id}: cancel not confirmed (successList empty, planType '
                         f'{", ".join(plans)})', exchange=ex.name, details={'order_id': o.id})
+
+
+# ─── spot: stop entry (spec §5.4) ─────────────────────────────────────────────
+
+_SPOT_STATE = {'live': 'open', 'executing': 'triggered', 'executed': 'triggered', 'fail_execute': 'canceled',
+               'cancelled': 'canceled', 'canceled': 'canceled'}
+_SPOT_WINDOW_MS = 90 * 86_400_000 - 60_000   # history-plan-order docs: window of at most 90 days
+
+
+def parse_spot(d: dict, symbol: str) -> Optional[TriggerOrder]:
+    """A spot current- / history-plan-order row → stop entry; amount in quote (planType total) — size None."""
+    limit = str(d.get('orderType') or '').lower() == 'limit'
+    qty = convert._f(d.get('size')) if str(d.get('planType') or '').lower() == 'amount' else None
+    state = _SPOT_STATE.get(str(d.get('status') or '').lower(), 'open')
+    return TriggerOrder(
+        id=str(d.get('orderId') or ''), client_id=d.get('clientOid') or None, symbol=symbol,
+        side=str(d.get('side') or '').lower() or None, type='limit' if limit else 'market',  # type: ignore[arg-type]
+        status=_ORDER_STATUS[state], price=convert._f(d.get('executePrice')) or None if limit else None,  # type: ignore
+        average=None, size=qty, filled=None, remaining=None, reduce_only=False, post_only=None, time_in_force=None,
+        trigger_price=convert._f(d.get('triggerPrice')) or None, fee=None, fee_currency=None,
+        timestamp=int(convert._f(d.get('cTime')) or 0) or None, raw=d, contracts=qty, kind='stop_entry',
+        trigger_by=_BY.get(str(d.get('triggerType') or '')), has_client_id=True, state=state)
+
+
+async def _spot_place(ctx: Ctx) -> TriggerOrder:
+    req = {'symbol': ctx.market.id, 'side': ctx.side, 'triggerPrice': ctx.px(ctx.trigger),
+           'orderType': 'limit' if ctx.price is not None else 'market', 'size': ctx.amount(),
+           'triggerType': TRIGGER_TYPES[ctx.trigger_by], 'planType': 'amount', 'clientOid': ctx.client_id}
+    if ctx.price is not None:
+        req['executePrice'] = ctx.px(ctx.price)
+    resp = await ctx.ex._call(ctx.c.privateSpotPostV2SpotTradePlacePlanOrder, req, safe=False)
+    data = resp.get('data') if isinstance(resp, dict) else None
+    data = data if isinstance(data, dict) else {}
+    return ctx.order(id=str(data.get('orderId') or ''), client_id=data.get('clientOid') or ctx.client_id,
+                     raw={**req, **data})
+
+
+async def _spot_rows(ex: 'Exchange', s: Optional[str], *, history: bool) -> list[TriggerOrder]:
+    fn = ex._ex.privateSpotGetV2SpotTradeHistoryPlanOrder if history else ex._ex.privateSpotGetV2SpotTradeCurrentPlanOrder
+    out: list[TriggerOrder] = []
+    cursor: Optional[str] = None
+    for _ in range(_BITGET_PLAN_PAGES):
+        req: dict = {'limit': str(_BITGET_PLAN_PAGE)}
+        if s:
+            req['symbol'] = ex._ex.market(s)['id']
+        if history:
+            now = int(time.time() * 1000)
+            req.update(startTime=str(now - _SPOT_WINDOW_MS), endTime=str(now))
+        if cursor:
+            req['idLessThan'] = cursor
+        resp = await ex._call(fn, req)
+        data = resp.get('data') if isinstance(resp, dict) else None
+        data = data if isinstance(data, dict) else {}
+        rows = data.get('orderList') or []
+        for d in rows:
+            sym = (ex._ex.markets_by_id.get(str(d.get('symbol') or '')) or [{}])[0].get('symbol') \
+                if ex._ex.markets_by_id else None
+            if sym and (not s or sym == s):
+                o = parse_spot(d, sym)
+                if o is not None:
+                    out.append(o)
+        nxt = str(data.get('idLessThan') or '')
+        if not data.get('nextFlag') or not nxt or nxt == cursor:
+            break
+        cursor = nxt
+    return out
+
+
+async def _spot_find(ex: 'Exchange', s: str, hit: Any) -> Optional[TriggerOrder]:
+    # the lists have no orderId / clientOid filter (docs) — scan: live, then the last 90 days of history
+    for history in (False, True):
+        found = next((o for o in await _spot_rows(ex, s, history=history) if hit(o)), None)
+        if found is not None:
+            return found
+    return None

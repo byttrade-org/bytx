@@ -223,6 +223,9 @@ async def place_trigger_order(ex: 'Exchange', symbol: str, side: str, *, trigger
     ctx = await _ctx(ex, s, 'stop_entry', side, req['amount'], trigger=trigger_price, trigger_by=trigger_by,
                      price=req['price'] if price is not None else None, time_in_force=time_in_force,
                      client_id=req['client_id'], position_side=position_side)
+    check = getattr(mod, 'check_entry', None)
+    if check is not None:
+        check(ctx)   # what the exchange cannot do on this market (OKX spot: market buy by quote only) — before the network
     return await _place(ctx, mod.place_entry, reconcile)
 
 

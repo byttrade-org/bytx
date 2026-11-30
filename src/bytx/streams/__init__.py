@@ -52,7 +52,7 @@ from bytx.streams.supervisor import (
 from bytx.types import Order, OrderBook, Ticker
 
 KINDS = ('order_book', 'ticker', 'best_bid_ask', 'trades', 'candles',
-         'orders', 'fills', 'positions', 'balance')
+         'orders', 'trigger_orders', 'fills', 'positions', 'balance')
 _PRIVATE = frozenset(_private.BUILDERS)
 _TICKER_KINDS = frozenset({'ticker', 'best_bid_ask'})
 _FINAL_STATUSES = frozenset({'closed', 'canceled', 'expired', 'rejected'})
@@ -329,6 +329,12 @@ class Streams:
     def orders(self, symbol: Optional[str] = None, *, maxlen: Optional[int] = None) -> Subscription:
         """Own order updates (:class:`Order`), all symbols or one."""
         return Subscription(self, 'orders', symbol, maxlen=maxlen)
+
+    def trigger_orders(self, symbol: Optional[str] = None, *, maxlen: Optional[int] = None) -> Subscription:
+        """Exchange conditional orders (:class:`~bytx.conditional.TriggerOrder`): placement, trigger
+        (``state='triggered'``), cancellation. Binance, Bybit, OKX (stop entry; OKX trailing — the algo-advance channel — no),
+        Bitget; the rest — NotSupported (read ``ex.trigger_orders()`` over REST)."""
+        return Subscription(self, 'trigger_orders', symbol, maxlen=maxlen)
 
     def fills(self, symbol: Optional[str] = None, *, maxlen: Optional[int] = None) -> Subscription:
         """Own fills (:class:`Fill`), ccxt ``watch_my_trades``."""

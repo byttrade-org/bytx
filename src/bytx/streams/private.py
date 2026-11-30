@@ -110,6 +110,44 @@ def _merged_watch(*factories: Any) -> Any:
     return _MergedWatch(factories)
 
 
+def trigger_orders(hub: Any) -> FeedSpec:
+    """Conditional orders (stop entry, trailing) — :class:`~bytx.conditional.TriggerOrder`.
+
+    Source — the same ccxt ``watch_orders`` (Binance: ALGO_UPDATE via ccxt_fixes; Bybit: the shared ``order`` channel;
+    OKX, Bitget: ``orders-algo``), ``info`` is parsed by the exchange module's ``ws_parse`` (same fields as REST). Regular
+    orders and position TP/SL are dropped. Where there are no events (BingX: conditional orders do not arrive over WS,
+    demo 2026-11-30) or the parsing is not verified — NotSupported.
+    """
+    from bytx import conditional as _cond
+    ex = hub.ccxt
+    _require(ex, 'watchOrders', hub.name)
+    exchange = hub.exchange
+    mod = _cond.module(exchange)
+    ws_parse = getattr(mod, 'ws_parse', None) if mod is not None and exchange.market_type == 'swap' else None
+    if ws_parse is None:
+        raise NotSupported(f'{hub.name}: conditional orders do not arrive over WS or the format is not verified — read '
+                           f'trigger_orders() over REST', exchange=hub.name)
+    trigger = hub.name in ('okx', 'bitget')
+
+    def watch() -> Any:
+        return ex.watch_orders(params={'trigger': True}) if trigger else ex.watch_orders()
+
+    def conv(raw: Any, feed: Feed) -> list:
+        out = []
+        for o in _logical_cids(ex, raw):
+            symbol = o.get('symbol')
+            info = o.get('info')
+            if not symbol or not isinstance(info, dict):
+                continue
+            t = ws_parse(info, symbol, exchange._market_or_none(symbol))
+            if t is not None:
+                out.append(t)
+        return out
+
+    return FeedSpec(kind='trigger_orders', key=('trigger_orders',), symbol=None, watch=watch, convert=conv,
+                    policy='queue', timestamp=_order_ts)
+
+
 def fills(hub: Any) -> FeedSpec:
     ex = hub.ccxt
     _require(ex, 'watchMyTrades', hub.name)
@@ -338,10 +376,11 @@ def ws_create_params(ccxt_ex: Any, params: dict) -> dict:
 
 BUILDERS = {
     'orders': orders,
+    'trigger_orders': trigger_orders,
     'fills': fills,
     'positions': positions,
     'balance': balance,
 }
 
-__all__ = ['BUILDERS', 'orders', 'fills', 'positions', 'balance', 'position_or_flat', 'positions_or_flat', 'flat_side',
+__all__ = ['BUILDERS', 'orders', 'trigger_orders', 'fills', 'positions', 'balance', 'position_or_flat', 'positions_or_flat', 'flat_side',
            'ws_order_route', 'ws_create_params', 'WS_CAPABILITY']

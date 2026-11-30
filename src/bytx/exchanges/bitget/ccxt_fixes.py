@@ -27,6 +27,8 @@ Reference — https://www.bitget.com/docs/classic/ (Classic Account, Futures/Spo
 - **Hedge: trade side** — ``side`` in hedge is the position direction (Place Order), closing a long is ``buy`` +
   ``tradeSide close``: ccxt reported REST trades and WS closing orders as buys (demo 2026-11-04) — the trade side
   comes from ``tradeSide``.
+- **WS Plan Order Channel** (``orders-algo``): ccxt 4.4.65 ``watch_orders(params={'trigger': True})`` without a symbol
+  waits on the ``triggerOrder:linear`` hash while the handler resolves ``order:linear`` — the subscription was silent (demo 2026-11-30).
 - **Leverage** (Get Single Account) — the pocket of the symbol's mode: cross — ``crossedMarginLeverage`` (ccxt —
   always isolated*).
 """
@@ -259,6 +261,25 @@ def _fix_ws_spot_orders(exchange: Any) -> None:
     exchange.watch_orders = watch_orders
 
 
+_ALGO_SUBTYPE = {'USDT-FUTURES': 'linear', 'COIN-FUTURES': 'inverse', 'USDC-FUTURES': 'usdcfutures'}
+
+
+def _fix_ws_trigger_orders(exchange: Any) -> None:
+    if not hasattr(exchange, 'handle_order'):
+        return
+    original = exchange.handle_order
+
+    def handle_order(client, message):
+        result = original(client, message)
+        arg = message.get('arg') if isinstance(message, dict) else None
+        sub = _ALGO_SUBTYPE.get(arg.get('instType')) if isinstance(arg, dict) else None
+        if sub and arg.get('channel') in ('orders-algo', 'ordersAlgo'):
+            client.resolve(exchange.triggerOrders, 'triggerOrder:' + sub)
+        return result
+
+    exchange.handle_order = handle_order
+
+
 def _fix_ws_positions(exchange: Any) -> None:
     """The positions channel always sends a full snapshot (action=snapshot); a closed position just disappears
     from ``data`` (closing the last one gives ``data: []``, demo 2026-10-27). ccxt 4.4.65 rebuilds the cache and
@@ -363,4 +384,5 @@ def apply(exchange: Any) -> None:
     _fix_order_enums(exchange)
     _fix_spot_edit_order(exchange)
     _fix_ws_spot_orders(exchange)
+    _fix_ws_trigger_orders(exchange)
     _fix_ws_positions(exchange)

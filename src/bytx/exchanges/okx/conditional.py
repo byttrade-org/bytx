@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from bytx import convert
 from bytx.conditional import Ctx, OcoOrder, TriggerOrder, register
-from bytx.errors import OrderNotFound
+from bytx.errors import NotSupported, OrderNotFound
 from bytx.markets import to_market
 from bytx.order_params import okx_tag_params
 from bytx.protection import _okx_cancel_algos_items
@@ -23,10 +23,12 @@ from bytx.protection import _okx_cancel_algos_items
 if TYPE_CHECKING:  # pragma: no cover
     from bytx.exchange import Exchange
 
-# trailing: the price type is not described for move_order_stop — only the exchange default (last), the field is not sent
-TRIGGERS = {('swap', 'stop_entry'): ('last', 'mark', 'index'), ('swap', 'trailing'): ('last',)}
-register('okx', 'swap', {'stop_entry': 'ok', 'trailing': 'ok'})   # verified on demo 2026-11-30
-register('okx', 'spot', {'oco': 'ok'})   # verified on demo 2026-11-30
+# trailing: the move_order_stop section does not describe a price type — exchange default only (last), field not sent
+# spot (spec §5.4): order-algo docs — "triggerPxType … only applicable to SWAP/FUTURES": spot uses last only
+TRIGGERS = {('swap', 'stop_entry'): ('last', 'mark', 'index'), ('swap', 'trailing'): ('last',),
+            ('spot', 'stop_entry'): ('last',)}
+register('okx', 'swap', {'stop_entry': 'ok', 'trailing': 'ok'})   # demo 30.11: §8 passed
+register('okx', 'spot', {'oco': 'ok', 'stop_entry': 'ok'})   # demo 30.11: spot stop entry — place, read, cancel
 
 _KIND = {'trigger': 'stop_entry', 'move_order_stop': 'trailing'}
 # Get algo order details: state live / pause / partially_effective / effective / canceled / order_failed
@@ -94,8 +96,20 @@ def _order(ctx: Ctx, merged: dict) -> TriggerOrder:
                      raw=merged)
 
 
+def check_entry(ctx: Ctx) -> None:
+    if not ctx.market.is_contract and ctx.side == 'buy' and ctx.price is None:
+        # demo 2026-11-30: sz of a triggered market buy is always in USDT, the exchange ignores tgtCcy=base_ccy (51020)
+        raise NotSupported('OKX spot: a triggered market buy is by USDT amount only, not in coins; '
+                           'set price (stop-limit)', exchange=ctx.ex.name)
+
+
 async def place_entry(ctx: Ctx) -> TriggerOrder:
-    # ⚠ code 51299 "Trigger orders are not available in the net mode…" contradicts the docs example with posSide=net — demo
+    if not ctx.market.is_contract:
+        # spot: cash, no posSide and no price type
+        req = {'instId': ctx.market.id, 'tdMode': 'cash', 'side': ctx.side, 'ordType': 'trigger', 'sz': ctx.amount(),
+               'triggerPx': ctx.px(ctx.trigger), 'orderPx': ctx.px(ctx.price) if ctx.price is not None else '-1'}
+        return _order(ctx, await _create(ctx, req))
+    # ⚠ code 51299 "Trigger orders are not available in the net mode…" versus the docs example with posSide=net — demo
     req = {'instId': ctx.market.id, 'tdMode': _td_mode(ctx), 'side': ctx.side, 'ordType': 'trigger',
            'posSide': ctx.position_side if ctx.hedge else 'net', 'sz': ctx.amount(),
            'triggerPx': ctx.px(ctx.trigger), 'triggerPxType': ctx.trigger_by,
@@ -135,14 +149,13 @@ async def _get(ex: 'Exchange', params: dict) -> Optional[dict]:
 
 
 async def list_open(ex: 'Exchange', s: Optional[str]) -> list[TriggerOrder]:
-    if ex.market_type == 'spot':
-        return []   # only OCO is registered on spot
+    spot = ex.market_type == 'spot'
     out: list[TriggerOrder] = []
-    for ord_type in _KIND:   # docs: only conditional,oco can be comma-separated — the rest one at a time
+    for ord_type in (('trigger',) if spot else _KIND):   # no trailing on spot   # docs: only conditional,oco can be comma-joined — the rest one by one
         after: Optional[str] = None
         for _ in range(_PAGES):
             params = {'ordType': ord_type, 'limit': str(_PAGE)}
-            params.update({'instId': ex._ex.market(s)['id']} if s else {'instType': 'SWAP'})
+            params.update({'instId': ex._ex.market(s)['id']} if s else {'instType': 'SPOT' if spot else 'SWAP'})
             if after:
                 params['after'] = after
             resp = await ex._call(ex._ex.private_get_trade_orders_algo_pending, params)
@@ -253,3 +266,7 @@ async def cancel_oco(ex: 'Exchange', s: str, order_id: Optional[str], client_id:
     await _cancel_algo(ex, s, o.id)
     o.state = 'canceled'
     return o
+
+
+# WS: the order channel row matches REST (demo 2026-11-30)
+ws_parse = parse

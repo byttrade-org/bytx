@@ -313,7 +313,7 @@ def _prefix_params(params: dict, method: str, prefix: str, cfg: BinanceCidConfig
 
 # WS user data: order cid in field «c» (spot executionReport, futures ORDER_TRADE_UPDATE.o).
 # Only for order/execution streams — in tickers «c» is a price.
-_WS_KEYS = _RESPONSE_KEYS | {'c'}
+_WS_KEYS = _RESPONSE_KEYS | {'c', 'caid'}   # caid — clientAlgoId in ALGO_UPDATE (conditional orders)
 
 
 def strip_binance_ws_payload(data, prefixes: Iterable[str]):

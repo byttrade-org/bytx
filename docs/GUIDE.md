@@ -435,24 +435,30 @@ oco = await spot.place_oco('BTC/USDT', 'sell', size=0.01, take_profit_price=80_0
   trigger price type, a percent vs price callback) or what is not yet verified on the exchange raises `NotSupported`
   **before any request**; nothing is emulated (client-side algorithms are `ex.algos`).
 - A stop entry is opening only: `reduce_only=True` is a `ConfigError` — protect a position with `place_tp_sl`.
+- Spot stop entry: `spot.place_trigger_order('ETH/USDT', 'buy', trigger_price=..., size=...)` — a buy on a breakout
+  up, the trigger is the last price. OKX and Gate take a triggered market buy only as a quote amount, so there a
+  market buy raises `NotSupported` — pass `price=` (stop limit).
+- Over WebSocket: `ex.stream.trigger_orders()` yields `TriggerOrder` on placement, trigger and cancel — Binance, Bybit,
+  OKX (stop entry), Bitget. Elsewhere it raises `NotSupported`: read `trigger_orders()` over REST.
 - An unclear outcome (timeout, disconnect) is reconciled **without a resend**: by client id, and where the exchange
   does not accept one on conditional orders (BingX perp, Gate stop entry, MEXC, Bybit trailing) — by matching fields.
   Not found, or two identical candidates — `OrderStatusUnknown`, handled as in
   [Unknown order outcome](#unknown-order-outcome).
 
-| Exchange | Stop entry (swap) | Trailing (swap) | Spot OCO |
-|---|---|---|---|
-| Binance | ok | ok | ok |
-| Bybit | ok | ok | — |
-| OKX | ok | ok | ok |
-| Bitget | ok | ok | — |
-| BingX | ok | ok | not verified |
-| Gate | ok | not verified | — |
-| KuCoin | not verified | — | not verified |
-| MEXC | not verified | not verified | — |
+| Exchange | Stop entry (swap) | Trailing (swap) | Spot OCO | Spot stop entry |
+|---|---|---|---|---|
+| Binance | ok | ok | ok | ok |
+| Bybit | ok | ok | — | ok |
+| OKX | ok | ok | ok | ok |
+| Bitget | ok | ok | — | ok |
+| BingX | ok | ok | not verified | not implemented |
+| Gate | ok | ok | — | ok |
+| KuCoin | not verified | — | not verified | not verified |
+| MEXC | not verified | not verified | — | not implemented |
 
 `ok` — verified on the exchange's demo; `not verified` — implemented per the docs, raises `NotSupported`
-('not verified on the exchange') until a demo run; `—` — the exchange has no such order via the API.
+('not verified on the exchange') until a demo run; `—` — the exchange has no such order via the API;
+`not implemented` — not in bytx yet (`NotSupported`). Gate is verified on its TestNet.
 
 ## Spot
 

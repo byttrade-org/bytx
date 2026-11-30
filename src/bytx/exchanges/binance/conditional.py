@@ -23,9 +23,11 @@ from bytx.types import Order
 if TYPE_CHECKING:  # pragma: no cover
     from bytx.exchange import Exchange
 
-TRIGGERS = {('swap', 'stop_entry'): ('last', 'mark'), ('swap', 'trailing'): ('last', 'mark')}
-register('binance', 'swap', {'stop_entry': 'ok', 'trailing': 'ok'})   # verified on demo 2026-11-30
-register('binance', 'spot', {'oco': 'ok'})   # verified on demo 2026-11-30
+# spot (spec §5.4): the stop triggers on the last price, no choice
+TRIGGERS = {('swap', 'stop_entry'): ('last', 'mark'), ('swap', 'trailing'): ('last', 'mark'),
+            ('spot', 'stop_entry'): ('last',)}
+register('binance', 'swap', {'stop_entry': 'ok', 'trailing': 'ok'})   # demo 30.11: §8 passed
+register('binance', 'spot', {'oco': 'ok', 'stop_entry': 'ok'})   # demo 30.11: spot stop entry — place, read, cancel
 
 _WORKING = {'mark': 'MARK_PRICE', 'last': 'CONTRACT_PRICE'}
 _BY = {v: k for k, v in _WORKING.items()}
@@ -69,6 +71,22 @@ def parse(data: dict, symbol: str, market: Any, *, no_reduce_only: bool = False)
         state='triggered' if actual else _STATE.get(status, 'open'), fill_order_id=actual)
 
 
+# ALGO_UPDATE (User Data Streams "Algo Order Update", demo 2026-11-30) → REST Algo API fields
+_WS_FIELDS = {'aid': 'algoId', 'caid': 'clientAlgoId', 'o': 'orderType', 'S': 'side', 'ps': 'positionSide',
+              'q': 'quantity', 'X': 'algoStatus', 'ai': 'actualOrderId', 'tp': 'triggerPrice', 'p': 'price',
+              'wt': 'workingType', 'R': 'reduceOnly', 'cp': 'closePosition', 'f': 'timeInForce'}
+# the event has no trailing callback or activation price (``ap`` is the average fill price): None for a WS trailing
+
+
+def ws_parse(info: dict, symbol: str, market: Any) -> Optional[TriggerOrder]:
+    """``o`` of an ALGO_UPDATE event → TriggerOrder (stop entry / trailing; position TP/SL — None)."""
+    data = {_WS_FIELDS.get(k, k): v for k, v in info.items()}
+    for key in ('reduceOnly', 'closePosition'):
+        if isinstance(data.get(key), bool):
+            data[key] = 'true' if data[key] else 'false'
+    return parse(data, symbol, market)
+
+
 def _parse(ex: 'Exchange', data: dict, s: str) -> Optional[TriggerOrder]:
     return parse(data, s, to_market(ex._ex.market(s), 'binance'),
                  no_reduce_only=getattr(ex._ex, _NO_REDUCE_ONLY_ATTR, False))
@@ -98,6 +116,8 @@ async def _create(ctx: Ctx, req: dict) -> TriggerOrder:
 
 
 async def place_entry(ctx: Ctx) -> TriggerOrder:
+    if not ctx.market.is_contract:
+        return await _spot_place(ctx)
     req = {'algoType': 'CONDITIONAL', 'symbol': ctx.market.id, 'side': ctx.side.upper(),
            'type': 'STOP' if ctx.price is not None else 'STOP_MARKET', 'quantity': ctx.amount(),
            'triggerPrice': ctx.px(ctx.trigger), 'workingType': _WORKING[ctx.trigger_by]}
@@ -130,6 +150,8 @@ async def place_trailing(ctx: Ctx) -> TriggerOrder:
 
 
 async def list_open(ex: 'Exchange', s: Optional[str]) -> list[TriggerOrder]:
+    if ex.market_type == 'spot':
+        return await _spot_list(ex, s)
     # Current All Algo Open Orders docs: weight 1 with symbol, 40 without
     params = {'symbol': ex._ex.market(s)['id']} if s else {}
     raw = await ex._call(ex._ex.request, 'openAlgoOrders', 'fapiPrivate', 'GET', params)
@@ -149,7 +171,9 @@ async def list_open(ex: 'Exchange', s: Optional[str]) -> list[TriggerOrder]:
 
 
 async def by_client_id(ex: 'Exchange', s: str, client_id: str, kind: Optional[str]) -> Optional[TriggerOrder]:
-    # Query Algo Order docs: algoId or clientAlgoId, no symbol — the symbol is checked in the response
+    if ex.market_type == 'spot':
+        return await _spot_get(ex, s, {'origClientOrderId': client_id})
+    # Query Algo Order docs: algoId or clientAlgoId, no symbol — the symbol is checked against the response
     try:
         d = await ex._call(ex._ex.request, 'algoOrder', 'fapiPrivate', 'GET', {'clientAlgoId': client_id})
     except OrderNotFound:
@@ -164,6 +188,11 @@ async def by_client_id(ex: 'Exchange', s: str, client_id: str, kind: Optional[st
 
 
 async def by_id(ex: 'Exchange', s: str, order_id: str) -> TriggerOrder:
+    if ex.market_type == 'spot':
+        o = await _spot_get(ex, s, {'orderId': str(order_id)})
+        if o is None:
+            raise OrderNotFound(f'conditional order {order_id} ({s}) not found', exchange=ex.name)
+        return o
     d = await ex._find_binance_algo(s, str(order_id))
     o = _parse(ex, d, s) if d is not None else None
     if o is None:
@@ -177,10 +206,85 @@ async def cancel(ex: 'Exchange', s: str, order_id: Optional[str], client_id: Opt
     o = await by_id(ex, s, order_id) if order_id else await by_client_id(ex, s, client_id, None)  # type: ignore[arg-type]
     if o is None:
         raise OrderNotFound(f'conditional order {s} client_id {client_id} not found', exchange=ex.name)
+    if ex.market_type == 'spot':
+        await ex._call(ex._ex.request, 'order', 'private', 'DELETE',
+                       {'symbol': ex._ex.market(s)['id'], 'orderId': o.id}, safe=False)
+        o.status, o.state = 'canceled', 'canceled'
+        return o
     await ex._call(ex._ex.request, 'algoOrder', 'fapiPrivate', 'DELETE', {'algoId': o.id}, safe=False)
     ex._binance_algo_ids.discard(o.id)
     o.status, o.state = 'canceled', 'canceled'
     return o
+
+
+# ─── spot: stop entry (spec §5.4) ─────────────────────────────────────────────
+# New Order: STOP_LOSS / STOP_LOSS_LIMIT — BUY triggers at price >= stopPrice, SELL at <= (stop entry: buy on a
+# breakout up). It is a regular /api/v3/order order: the same id after the trigger (no fill_order_id), it is also
+# listed in open_orders. ``isWorking`` false — waiting for the trigger.
+
+_SPOT_TYPES = ('STOP_LOSS', 'STOP_LOSS_LIMIT')
+_SPOT_STATE = {'NEW': 'open', 'PARTIALLY_FILLED': 'triggered', 'FILLED': 'triggered', 'CANCELED': 'canceled',
+               'PENDING_CANCEL': 'canceled', 'EXPIRED': 'canceled', 'EXPIRED_IN_MATCH': 'canceled',
+               'REJECTED': 'canceled'}
+
+
+def parse_spot(d: dict, symbol: str) -> Optional[TriggerOrder]:
+    """An /api/v3/order order → stop entry; regular orders and OCO legs (orderListId ≠ −1) — None."""
+    otype = str(d.get('type') or '').upper()
+    if otype not in _SPOT_TYPES or str(d.get('orderListId', -1)) != '-1':
+        return None
+    state = _SPOT_STATE.get(str(d.get('status') or '').upper(), 'open')
+    if state == 'open' and d.get('isWorking') is True:
+        state = 'triggered'   # the stop-limit has triggered, the limit order is still on the book
+    qty = convert._f(d.get('origQty'))
+    limit = otype == 'STOP_LOSS_LIMIT'
+    return TriggerOrder(
+        id=str(d.get('orderId') or ''), client_id=d.get('clientOrderId') or None, symbol=symbol,
+        side=str(d.get('side') or '').lower() or None, type='limit' if limit else 'market',  # type: ignore[arg-type]
+        status={'open': 'open', 'triggered': 'closed', 'canceled': 'canceled'}[state],  # type: ignore[arg-type]
+        price=convert._f(d.get('price')) or None if limit else None, average=None, size=qty,
+        filled=convert._f(d.get('executedQty')), remaining=None, reduce_only=False, post_only=None,
+        time_in_force=d.get('timeInForce') or None, trigger_price=convert._f(d.get('stopPrice')) or None, fee=None,
+        fee_currency=None, timestamp=d.get('time') or d.get('transactTime'), raw=d, contracts=qty, kind='stop_entry',
+        trigger_by='last', has_client_id=True, state=state)
+
+
+async def _spot_place(ctx: Ctx) -> TriggerOrder:
+    req = {'symbol': ctx.market.id, 'side': ctx.side.upper(), 'quantity': ctx.amount(),
+           'type': 'STOP_LOSS_LIMIT' if ctx.price is not None else 'STOP_LOSS', 'stopPrice': ctx.px(ctx.trigger),
+           'newOrderRespType': 'RESULT'}
+    if ctx.price is not None:
+        req.update(price=ctx.px(ctx.price), timeInForce=(ctx.time_in_force or 'GTC').upper())
+    if ctx.client_id:
+        req['newClientOrderId'] = ctx.client_id   # the transport adds the broker prefix
+    resp = await ctx.ex._call(ctx.c.request, 'order', 'private', 'POST', req, safe=False)
+    merged = {**req, 'origQty': req['quantity'], 'status': 'NEW', 'orderListId': -1,
+              **(resp if isinstance(resp, dict) else {})}
+    o = parse_spot(merged, ctx.symbol)
+    assert o is not None
+    o.client_id = o.client_id or ctx.client_id
+    return o
+
+
+async def _spot_get(ex: 'Exchange', s: str, params: dict) -> Optional[TriggerOrder]:
+    try:
+        d = await ex._call(ex._ex.request, 'order', 'private', 'GET', {'symbol': ex._ex.market(s)['id'], **params})
+    except OrderNotFound:
+        return None
+    return parse_spot(d, s) if isinstance(d, dict) else None
+
+
+async def _spot_list(ex: 'Exchange', s: Optional[str]) -> list[TriggerOrder]:
+    # Current Open Orders docs: weight 6 with symbol, 80 without
+    rows = await ex._call(ex._ex.request, 'openOrders', 'private', 'GET',
+                          {'symbol': ex._ex.market(s)['id']} if s else {})
+    out = []
+    for d in rows if isinstance(rows, list) else []:
+        sym = (ex._ex.markets_by_id.get(d.get('symbol')) or [{}])[0].get('symbol') if ex._ex.markets_by_id else None
+        o = parse_spot(d, sym) if sym and (not s or sym == s) else None
+        if o is not None:
+            out.append(o)
+    return out
 
 
 # ─── spot: OCO ─────────────────────────────────────────────────────────────────
