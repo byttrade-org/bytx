@@ -205,6 +205,8 @@ def classify(exchange_id: str, error: BaseException, *, has_client_id: bool = Tr
         return 'unknown'
     if not isinstance(error, BytxError) or isinstance(error, NetworkError):
         return 'unknown'
+    if table is not None and codes & getattr(table, 'PLACE_REJECTED', frozenset()):
+        return 'rejected'  # placement parameter check failed (BingX 109400): no order
     if type(error) is ExchangeError:
         return 'unknown' if _SERVER_TIMEOUT_TEXT_RE.search(text) else 'exchange_error'
     if error.is_business:

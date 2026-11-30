@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Optional
 
 from bytx import convert
@@ -213,6 +214,9 @@ async def place_oco(ctx: Ctx) -> OcoOrder:
     return parse_oco(ctx.ex, resp, ctx.symbol)
 
 
+_GONE = ('canceled', 'expired')   # a leg was removed (OCO cancels the second leg as EXPIRED)
+
+
 def parse_oco(ex: 'Exchange', d: Any, s: str) -> OcoOrder:
     d = d if isinstance(d, dict) else {}
     m = ex._ex.market(s)
@@ -226,7 +230,8 @@ def parse_oco(ex: 'Exchange', d: Any, s: str) -> OcoOrder:
             legs.append(ex._order(ex._ex.parse_order({**info, 'symbol': m['id']}, m)))
     status = str(d.get('listOrderStatus') or '').upper()
     state = {'EXECUTING': 'open', 'ALL_DONE': 'done', 'REJECT': 'canceled'}.get(status)
-    if state == 'done' and all(o.status == 'canceled' for o in legs if o.status):
+    known = [o for o in legs if o.status]   # GET orderList returns legs without status — no conclusion from them
+    if state == 'done' and known and all(o.status in _GONE for o in known):
         state = 'canceled'
     return OcoOrder(id=str(d.get('orderListId') or ''), client_id=d.get('listClientOrderId') or None, symbol=s,
                     side=(legs[0].side if legs else None) or '', legs=tuple(legs), state=state,
@@ -241,14 +246,26 @@ async def oco_by_client_id(ex: 'Exchange', s: str, client_id: str) -> Optional[O
         return None
     if not isinstance(d, dict) or d.get('symbol') not in (None, ex._ex.market(s)['id']):
         return None
-    return parse_oco(ex, d, s)
+    return await _with_legs(ex, parse_oco(ex, d, s))
 
 
 async def oco_by_id(ex: 'Exchange', s: str, order_id: str) -> OcoOrder:
     d = await ex._call(ex._ex.request, 'orderList', 'private', 'GET', {'orderListId': order_id})
     if not isinstance(d, dict) or d.get('symbol') not in (None, ex._ex.market(s)['id']):
         raise OrderNotFound(f'OCO {order_id} ({s}) not found', exchange=ex.name)
-    return parse_oco(ex, d, s)
+    return await _with_legs(ex, parse_oco(ex, d, s))
+
+
+async def _with_legs(ex: 'Exchange', o: OcoOrder) -> OcoOrder:
+    """GET orderList: legs carry only ids — status and fills are read per leg (Query Order); once one leg fills the
+    list is ALL_DONE, and only the legs show whether it filled or was canceled (demo 2026-11-30)."""
+    if all(lg.status for lg in o.legs):
+        return o
+    legs = tuple([lg if lg.status else await ex.order(o.symbol, lg.id) for lg in o.legs])
+    state = o.state
+    if state == 'done' and legs and all(lg.status in _GONE for lg in legs):
+        state = 'canceled'
+    return replace(o, legs=legs, state=state)
 
 
 async def cancel_oco(ex: 'Exchange', s: str, order_id: Optional[str], client_id: Optional[str]) -> OcoOrder:

@@ -45,3 +45,7 @@ INVALID_ORDER = frozenset({'101400', '110411', '110412', '110413', '110414'})
 # exist — it may have been filled, cancelled, or the order ID is incorrect.» (ccxt 4.4.65 — bare
 # ExchangeError)
 ORDER_NOT_OPEN = frozenset({'109421'})
+# Placement rejection without an error class: 109400 «Invalid request parameters» — parameter check before the engine
+# (VST: INDEX_PRICE in workingType, positionSide BOTH in hedge; demo 2026-10-28, 2026-11-30) — no order. Not in
+# INVALID_ORDER: on cancel the same code means «order not exist» (demo 2026-11-04), there the outcome is not a rejection
+PLACE_REJECTED = frozenset({'109400'})
