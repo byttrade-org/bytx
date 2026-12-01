@@ -1136,7 +1136,8 @@ async with AccountPool.from_file('accounts.yaml') as pool:
   Hyperliquid fills + funding). Signs are the same on every exchange: `fees` — paid (+), `funding` —
   received (+) / paid (−), `net_pnl = realized − fees + funding`. If history was cut off (page
   limit, window deeper than the exchange's history), the exchange doesn't return part of the data (KuCoin — account fees:
-  `fees=None`) or an account couldn't be read — `complete=False` with the reason in `issues`: a partial sum is never
+  `fees=None`; MEXC without `symbols=` — trades: `realized_pnl=None`, `fees=None`) or an account couldn't be read —
+  `complete=False` with the reason in `issues`, and the affected totals are `None` (`net_pnl` too): a partial sum is never
   passed off as complete. Per-account totals are in USDT/USDC/USD (1:1; BingX demo VST too); other currencies are
   in `totals`. The symbol of a ledger record (`keep_items=True` → `report.items`) is the SDK symbol
   (`'BTC/USDT:USDT'`), not the exchange market id; `account_report(symbols=['BTC/USDT:USDT'])` — a report for these

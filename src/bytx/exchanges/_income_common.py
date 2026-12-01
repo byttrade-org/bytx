@@ -6,10 +6,10 @@ Number parsing, pagination guard and history depth are the same as in
 from __future__ import annotations
 
 import time
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 from bytx.exchanges._funding_history import _DAY_MS, _MAX_PAGES, _int, _num
-from bytx.portfolio import IncomeItem, IncomeKind, IncomeResult
+from bytx.portfolio import ALL_KINDS, IncomeItem, IncomeKind, IncomeResult
 
 DAY_MS = _DAY_MS
 MAX_PAGES = _MAX_PAGES   # per call (for windowed exchanges — per window)
@@ -26,27 +26,29 @@ def now_ms() -> int:
     return int(clock() * 1000)
 
 
-def check_depth(result: IncomeResult, since: int, days: int, what: str) -> None:
-    """The window starts deeper than the exchange keeps (per docs) — data is incomplete."""
+def check_depth(result: IncomeResult, since: int, days: int, what: str,
+                kinds: Iterable[str] = ALL_KINDS) -> None:
+    """The window starts deeper than the exchange keeps (per docs) — totals of ``kinds`` are unknown."""
     if since < now_ms() - days * DAY_MS:
-        result.incomplete(f'{what}: window deeper than exchange history ({days} days per docs)')
+        result.lost(f'{what}: window deeper than exchange history ({days} days per docs)', kinds)
 
 
 class Pages:
-    """Page counter: more than :data:`MAX_PAGES` — history is truncated."""
+    """Page counter: more than :data:`MAX_PAGES` — history is truncated, totals of ``kinds`` are unknown."""
 
-    __slots__ = ('count', 'limit', 'what')
+    __slots__ = ('count', 'kinds', 'limit', 'what')
 
-    def __init__(self, what: str, limit: int = MAX_PAGES) -> None:
+    def __init__(self, what: str, limit: int = MAX_PAGES, kinds: Iterable[str] = ALL_KINDS) -> None:
         self.count = 0
         self.limit = limit
         self.what = what
+        self.kinds = tuple(kinds)
 
     def next(self, result: IncomeResult) -> bool:
         """True — another page may be requested; False — limit reached, result marked incomplete."""
         self.count += 1
         if self.count > self.limit:
-            result.incomplete(f'{self.what}: more than {self.limit} pages — history truncated')
+            result.lost(f'{self.what}: more than {self.limit} pages — history truncated', self.kinds)
             return False
         return True
 

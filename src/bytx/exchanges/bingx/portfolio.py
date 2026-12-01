@@ -67,7 +67,7 @@ async def income(ex: Any, since: int, until: int, *, symbols: Optional[list] = N
                 break
             last = max((integer(r.get('time')) or start for r in rows), default=start)
             if last <= start:
-                result.incomplete(f'bingx income {currency}: full page without time progress')
+                result.lost(f'bingx income {currency}: full page without time progress')
                 break
             start = last
     check_depth(result, since, HISTORY_DAYS, 'bingx income')

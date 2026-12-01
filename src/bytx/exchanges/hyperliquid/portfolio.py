@@ -88,8 +88,8 @@ def parse_funding(result: IncomeResult, seen: set, rows: list, since: int, until
 
 
 async def _paged(ex: Any, result: IncomeResult, seen: set, kind: str, page: int, parse: Any,
-                 since: int, until: int) -> int:
-    pages = Pages(f'hyperliquid {kind}')
+                 since: int, until: int, kinds: tuple) -> int:
+    pages = Pages(f'hyperliquid {kind}', kinds=kinds)
     start, total = since, 0
     while pages.next(result):
         rows = await ex._call(ex.ccxt.publicPostInfo, {'type': kind, 'user': _user(ex), 'startTime': start,
@@ -100,7 +100,7 @@ async def _paged(ex: Any, result: IncomeResult, seen: set, kind: str, page: int,
             break
         last = max((integer(r.get('time')) or 0 for r in rows), default=0)
         if last < start or not fresh:
-            result.incomplete(f'hyperliquid {kind}: page without progress')
+            result.lost(f'hyperliquid {kind}: page without progress', kinds)
             break
         start = last
     return total
@@ -110,8 +110,9 @@ async def income(ex: Any, since: int, until: int, *, symbols: Optional[list] = N
                  positions: Any = None) -> IncomeResult:
     result = IncomeResult()
     seen: set = set()
-    fills = await _paged(ex, result, seen, 'userFillsByTime', FILLS_PAGE, parse_fills, since, until)
+    fills = await _paged(ex, result, seen, 'userFillsByTime', FILLS_PAGE, parse_fills, since, until,
+                         ('realized', 'fee'))
     if fills >= FILLS_AVAILABLE:
-        result.incomplete(f'hyperliquid: only the last {FILLS_AVAILABLE} trades are available (docs)')
-    await _paged(ex, result, seen, 'userFunding', FUNDING_PAGE, parse_funding, since, until)
+        result.lost(f'hyperliquid: only the last {FILLS_AVAILABLE} trades are available (docs)', ('realized', 'fee'))
+    await _paged(ex, result, seen, 'userFunding', FUNDING_PAGE, parse_funding, since, until, ('funding',))
     return result

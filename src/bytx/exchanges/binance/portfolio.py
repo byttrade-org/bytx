@@ -58,7 +58,7 @@ async def income(ex: Any, since: int, until: int, *, symbols: Optional[list] = N
             break
         last = max((integer(r.get('time')) or start for r in rows), default=start)
         if last <= start:
-            result.incomplete('binance income: full page without time progress')
+            result.lost('binance income: full page without time progress')
             break
         start = last   # same-ms records at the page boundary are refetched, duplicates dropped by tranId
     check_depth(result, since, HISTORY_DAYS, 'binance income')

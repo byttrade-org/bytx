@@ -70,7 +70,7 @@ async def income(ex: Any, since: int, until: int, *, symbols: Optional[list] = N
             break
         after = oldest.get('billId')
         if not after:
-            result.incomplete('okx bills: no billId for pagination')
+            result.lost('okx bills: no billId for pagination')
             break
     if not recent:
         check_depth(result, since, ARCHIVE_DAYS, 'okx bills-archive')

@@ -5,7 +5,7 @@
   «default 20, maximum 100», pages only (newest first).
 - Realized PnL and fees — GET /api/v1/private/order/list/order_deals: ``profit``, ``fee`` (``feeCurrency``),
   ``timestamp``; ``symbol`` — «true» (required), «start and end time span is 90 days», page_size max 100.
-  Without a symbol list this part isn't requested — the result is marked incomplete.
+  Without a symbol list this part isn't requested — realized and fee are unavailable (None), not 0.
 """
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from bytx.exchanges._income_common import DAY_MS, Pages, add, check_depth, num
 from bytx.portfolio import IncomeResult
 
 LIMIT = 100
+DEALS = ('realized', 'fee')   # order_deals; funding has its own journal funding_records
 WINDOW_MS = 90 * DAY_MS
 
 
@@ -63,7 +64,7 @@ async def income(ex: Any, since: int, until: int, *, symbols: Optional[list] = N
                  positions: Any = None) -> IncomeResult:
     result = IncomeResult()
     seen: set = set()
-    pages = Pages('mexc funding_records')
+    pages = Pages('mexc funding_records', kinds=('funding',))
     page = 1
     while pages.next(result):
         rows, total = _page(await ex._call(ex.ccxt.contractPrivateGetPositionFundingRecords,
@@ -74,15 +75,15 @@ async def income(ex: Any, since: int, until: int, *, symbols: Optional[list] = N
             break
         page += 1
     if not symbols:
-        result.incomplete('mexc order_deals: symbol is required — PnL and fees not requested without a symbol list')
+        result.lost('mexc order_deals: symbol is required — PnL and fees not requested without a symbol list', DEALS)
         return result
-    check_depth(result, since, 90, 'mexc order_deals')
+    check_depth(result, since, 90, 'mexc order_deals', DEALS)
     for symbol in symbols:
         market_id = ex.ccxt.market(ex.symbol(symbol))['id']
         start = since
         while start <= until:
             end = min(until, start + WINDOW_MS - 1)
-            deal_pages = Pages(f'mexc order_deals {market_id}')
+            deal_pages = Pages(f'mexc order_deals {market_id}', kinds=DEALS)
             page = 1
             while deal_pages.next(result):
                 rows, total = _page(await ex._call(ex.ccxt.contractPrivateGetOrderListOrderDeals, {

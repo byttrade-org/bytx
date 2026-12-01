@@ -1116,7 +1116,8 @@ async with AccountPool.from_file('accounts.yaml') as pool:
   Hyperliquid fills + funding). Знаки одинаковы на всех биржах: `fees` — уплачено (+), `funding` —
   получено (+) / уплачено (−), `net_pnl = realized − fees + funding`. Если история обрезана (лимит
   страниц, окно глубже истории биржи), биржа не возвращает часть данных (KuCoin — комиссии аккаунта:
-  `fees=None`) или аккаунт не удалось прочитать — `complete=False` с причиной в `issues`: частичная сумма никогда
+  `fees=None`; MEXC без `symbols=` — сделки: `realized_pnl=None`, `fees=None`) или аккаунт не удалось прочитать —
+  `complete=False` с причиной в `issues`, а затронутые итоги — `None` (и `net_pnl`): частичная сумма никогда
   не выдаётся за полную. Итоги по аккаунту — в USDT/USDC/USD (1:1; VST демо BingX — тоже); другие валюты — в
   `totals`. Символ записи журнала (`keep_items=True` → `report.items`) — символ SDK (`'BTC/USDT:USDT'`), а не id
   рынка биржи; `account_report(symbols=['BTC/USDT:USDT'])` — отчёт по этим символам (журнал, позиции,

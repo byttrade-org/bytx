@@ -9,7 +9,7 @@
   The docs don't say whether RealisedPNL includes fees and funding.
 - Funding — per symbol: ``fetch_funding_paid`` (GET /api/v1/funding-history, symbol
   required). Symbols — the passed ``symbols`` or open positions; without ``symbols`` positions closed during
-  the period aren't visible — the report is marked incomplete.
+  the period aren't visible — funding is unavailable (None).
 - The docs offer no single account-wide fee request — ``fees`` are unavailable (None).
 """
 from __future__ import annotations
@@ -71,7 +71,7 @@ async def income(ex: Any, since: int, until: int, *, symbols: Optional[list] = N
     result = IncomeResult(unavailable={'fee'})
     result.incomplete(FEES_UNAVAILABLE)
     seen: set = set()
-    pages = Pages('kucoin transaction-history')
+    pages = Pages('kucoin transaction-history', kinds=('realized',))
     offset = None
     while pages.next(result):
         params: dict = {'type': 'RealisedPNL', 'startAt': since, 'endAt': until, 'maxCount': LIMIT, 'forward': True}
@@ -84,19 +84,19 @@ async def income(ex: Any, since: int, until: int, *, symbols: Optional[list] = N
             break
         nxt = integer(rows[-1].get('offset'))
         if nxt is None or nxt == offset:
-            result.incomplete('kucoin transaction-history: hasMore without offset progress')
+            result.lost('kucoin transaction-history: hasMore without offset progress', ('realized',))
             break
         offset = nxt
 
     targets = list(symbols or [])
     if not symbols:
         targets = sorted({p.symbol for p in positions or []})
-        result.incomplete('kucoin funding: open positions only (pass symbols= for closed ones)')
+        result.lost('kucoin funding: open positions only (pass symbols= for closed ones)', ('funding',))
     funding = _funding_cls()(ex.ccxt)
     for s in targets:
         got = await funding.fetch_funding_paid(s, since, until)
         if not got.get('complete'):
-            result.incomplete(f'kucoin funding {s}: history incomplete')
+            result.lost(f'kucoin funding {s}: history incomplete', ('funding',))
         for i, item in enumerate(got.get('items') or []):
             key = ('funding', s, item.get('ts'), i)
             if key in seen:
@@ -104,5 +104,5 @@ async def income(ex: Any, since: int, until: int, *, symbols: Optional[list] = N
             seen.add(key)
             result.items.append(IncomeItem(ts=int(item['ts']), kind='funding', amount=float(item['amount']),
                                            currency=str(item.get('currency') or '').upper(), symbol=s))
-    check_depth(result, since, FUNDING_HISTORY_DAYS, 'kucoin funding-history')
+    check_depth(result, since, FUNDING_HISTORY_DAYS, 'kucoin funding-history', ('funding',))
     return result

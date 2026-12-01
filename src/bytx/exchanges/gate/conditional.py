@@ -312,8 +312,8 @@ _SPOT_STATE = {'open': 'open', 'finish': 'triggered', 'finished': 'triggered', '
 
 
 def parse_spot(d: dict, s: str) -> Optional[TriggerOrder]:
-    put = d.get('put') if isinstance(d.get('put'), dict) else {}
-    trigger = d.get('trigger') if isinstance(d.get('trigger'), dict) else {}
+    put: dict = d['put'] if isinstance(d.get('put'), dict) else {}
+    trigger: dict = d['trigger'] if isinstance(d.get('trigger'), dict) else {}
     side = str(put.get('side') or '').lower()
     if side not in ('buy', 'sell'):
         return None

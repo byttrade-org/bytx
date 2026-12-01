@@ -20,7 +20,7 @@ EXCHANGES: dict[str, dict[str, str]] = {
     'blofin': {'swap': 'blofin', 'spot': 'blofin'},   # spot — Spot API in exchanges/blofin/spot (ccxt 4.4.65 lacks it)
 }
 
-_PROFILE = 'fkI1iox+9ocEizRvwCRiMLhp4YfKRvJ0anlACB1umxlhBTiqu0TNrCjrSgLANHMgoWbskdZM6xMCBEkUEDjTWjQETequBo2tdvACE+hMBAqOH56ysWaTe2loNmQoLI1AZlQYuu0dnYIOiilpxT5yPadj9oHbTeEbFXk4cwtDvQx3ARq6iUTLvCmsFQKnQ3I2qmHnjMZR7x0VCV0YDTjTWl8YTu/+A4vweeVEYscudiamd/GBy0jlBA8YTRUMONNaZlAf761S3KhuqAVGvFUFW8oEkZzPW/8UAhRJFBtFqjdBJVzl7QCI/zn+BUS+VgFd0Gfwl8Eh3Q=='
+_PROFILE = 'fkI1iox+9ocEizRvwCRiMLhp4YfKRvJ0anlACB1umxlhBTiqu0TNrCjrSgLANHMgoWbskdZM6xMCBEkUEDjTWjQETequBo2tdvACE+hMBAqOH56ysWaTe2loNmQoLI1AZlQYuu0dnYIOiilpxT5yPadj9oHbTeEbFXk4cwtDvQx3ARq6iUTLvCmsFQKnQ3I2qmHnjMZR7x0VCV0YDTjTWl8YTu/+A4vweeVEYscudiamd/GBy0jlBA8YTRUMONNaZlAf761S3KhuqAVGvFUFW8oEkZzPW/8UAhRJFBtFqjdBJVzl7QCI/zn+BUS+VgFd0Gfwl8EhjHQXGlYUFlmhOUsuO5OQePvrYesEWf8VQg6MTZGu'
 
 
 # The profile is XOR'd with a fixed keystream before base64 so values don't appear verbatim in the package;

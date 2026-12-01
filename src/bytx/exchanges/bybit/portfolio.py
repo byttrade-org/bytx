@@ -78,7 +78,7 @@ async def income(ex: Any, since: int, until: int, *, symbols: Optional[list] = N
             if not next_cursor or not data.get('list'):
                 break
             if next_cursor == cursor:
-                result.incomplete('bybit transaction-log: nextPageCursor does not advance')
+                result.lost('bybit transaction-log: nextPageCursor does not advance')
                 break
             cursor = next_cursor
         start = end + 1

@@ -18,8 +18,9 @@ Signs (the same for all exchanges): ``realized_pnl`` — + profit; ``fees`` — 
 
 Completeness: ``complete=False`` with a reason in ``issues`` if the history was cut off (page limit,
 window deeper than the exchange history, pagination without progress), the exchange does not return part of the data
-(e.g. KuCoin — account-level fees) or a request failed. Partial sums are never
-passed off as complete.
+(e.g. KuCoin — account-level fees, MEXC — trades without ``symbols``) or a request failed. Partial sums are never
+passed off as complete: the affected components go to ``unavailable`` and their totals are None (not 0 and not
+the sum of what was read).
 """
 from __future__ import annotations
 
@@ -38,6 +39,7 @@ if TYPE_CHECKING:
     from bytx.exchange import Exchange
 
 IncomeKind = Literal['realized', 'fee', 'funding']
+ALL_KINDS: tuple[IncomeKind, ...] = ('realized', 'fee', 'funding')
 
 #: stablecoins added to the portfolio total 1:1 to USD (exchange equity in USD too);
 #: VST — the virtual USDT of the BingX demo environment (balance and Get Fund Flow on VST are in VST, demo 2026-11-04)
@@ -105,6 +107,11 @@ class IncomeResult:
         self.complete = False
         if reason not in self.issues:
             self.issues.append(reason)
+
+    def lost(self, reason: str, kinds: Iterable[str] = ALL_KINDS) -> None:
+        """Part of the journal for ``kinds`` was not read — their totals are unknown (None), not a partial sum."""
+        self.unavailable.update(kinds)
+        self.incomplete(reason)
 
 
 @dataclass(slots=True)

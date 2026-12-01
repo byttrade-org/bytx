@@ -46,12 +46,12 @@ async def income(ex: Any, since: int, until: int, *, symbols: Optional[list] = N
                  positions: Any = None) -> IncomeResult:
     result = IncomeResult()
     seen: set = set()
-    check_depth(result, since, FUNDING_DAYS, 'blofin funding-fees')
+    check_depth(result, since, FUNDING_DAYS, 'blofin funding-fees', ('funding',))
     end = until
     start_all = max(since, until - FUNDING_DAYS * DAY_MS)
     while end >= start_all:
         start = max(start_all, end - FUNDING_DAYS * DAY_MS + 1)
-        pages = Pages('blofin funding-fees')
+        pages = Pages('blofin funding-fees', kinds=('funding',))
         cursor: Optional[str] = None
         while pages.next(result):
             params: dict = {'begin': str(start), 'end': str(end), 'limit': str(FUNDING_LIMIT)}
@@ -64,11 +64,14 @@ async def income(ex: Any, since: int, until: int, *, symbols: Optional[list] = N
                     add(result, seen, ('funding', r.get('billId')), ts=r.get('ts') or r.get('fundingTime'),
                         kind='funding', amount=r.get('fundingFee'), currency=r.get('currency') or 'USDT', since=since,
                         until=until, symbol=_symbol(ex, r.get('instId')))
-            if len(rows) < FUNDING_LIMIT or not rows or str(rows[-1].get('billId')) == cursor:
+            if len(rows) < FUNDING_LIMIT or not rows:
+                break
+            if str(rows[-1].get('billId')) == cursor:
+                result.lost('blofin funding-fees: cursor after does not advance', ('funding',))
                 break
             cursor = str(rows[-1].get('billId'))
         end = start - 1
-    pages = Pages('blofin fills-history')
+    pages = Pages('blofin fills-history', kinds=('realized', 'fee'))
     cursor = None
     while pages.next(result):
         params = {'begin': str(since), 'end': str(until), 'limit': str(FILLS_LIMIT)}
@@ -82,7 +85,10 @@ async def income(ex: Any, since: int, until: int, *, symbols: Optional[list] = N
             fee = num(r.get('fee'))
             if fee:
                 add(result, seen, ('fee', r.get('tradeId')), kind='fee', amount=-fee, **common)
-        if len(rows) < FILLS_LIMIT or str(rows[-1].get('tradeId')) == cursor:
+        if len(rows) < FILLS_LIMIT:
+            break
+        if str(rows[-1].get('tradeId')) == cursor:
+            result.lost('blofin fills-history: cursor after does not advance', ('realized', 'fee'))
             break
         cursor = str(rows[-1].get('tradeId'))
     return result

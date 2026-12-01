@@ -79,7 +79,7 @@ async def income(ex: Any, since: int, until: int, *, symbols: Optional[list] = N
                 if len(rows) < LIMIT or not nxt:
                     break
                 if nxt == cursor:
-                    result.incomplete(f'bitget bill {product}: endId does not advance')
+                    result.lost(f'bitget bill {product}: endId does not advance')
                     break
                 cursor = str(nxt)
             end = start - 1
