@@ -6,6 +6,7 @@ Number parsing, pagination guard and history depth are the same as in
 from __future__ import annotations
 
 import time
+from decimal import Decimal, InvalidOperation
 from typing import Any, Callable, Iterable, Optional
 
 from bytx.exchanges._funding_history import _DAY_MS, _MAX_PAGES, _int, _num
@@ -55,7 +56,8 @@ class Pages:
 
 def add(result: IncomeResult, seen: set, key: Any, *, ts: Any, kind: IncomeKind, amount: Any,
         currency: Any, since: int, until: int, symbol: Any = None, side: Optional[str] = None,
-        market: Optional[str] = None) -> bool:
+        market: Optional[str] = None, closed_size: Optional[float] = None,
+        position_closed: Optional[bool] = None) -> bool:
     """Adds a record (duplicates by ``key`` and records outside the window are dropped); True — new record."""
     t = integer(ts)
     value = num(amount)
@@ -65,9 +67,29 @@ def add(result: IncomeResult, seen: set, key: Any, *, ts: Any, kind: IncomeKind,
         if key in seen:
             return False
         seen.add(key)
-    if value == 0:
-        return True
+    if value == 0 and closed_size is None and position_closed is None:
+        return True   # a break-even close stays a record: size and the close flag matter without PnL
     result.items.append(IncomeItem(ts=t, kind=kind, amount=value, currency=str(currency or '').upper(),
                                    symbol=str(symbol) if symbol not in (None, '') else None,
-                                   id=str(key) if key is not None else None, side=side, market=market))
+                                   id=str(key) if key is not None else None, side=side, market=market,
+                                   closed_size=closed_size, position_closed=position_closed))
     return True
+
+
+def dec(value: Any) -> Optional[Decimal]:
+    try:
+        return None if value in (None, '') else Decimal(str(value).strip())
+    except InvalidOperation:
+        return None
+
+
+def close_part(qty: Any, before: Any, buy: Optional[bool]) -> tuple[Optional[float], Optional[bool]]:
+    """The part of trade ``qty`` (unsigned) that closed position ``before`` (signed, before the trade):
+    (closed size, position closed in full). Trade not against the position or no data — (None, None).
+    Numbers are the exchange's strings (Decimal), so that 0.3 − 0.1 − 0.2 is exactly 0."""
+    q = qty if isinstance(qty, Decimal) else dec(qty)
+    b = before if isinstance(before, Decimal) else dec(before)
+    if q is None or b is None or buy is None or q <= 0 or b == 0 or (b > 0) == buy:
+        return None, None
+    closed = min(q, abs(b))
+    return float(closed), closed == abs(b)

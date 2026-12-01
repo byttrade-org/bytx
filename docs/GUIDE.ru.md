@@ -1121,7 +1121,9 @@ async with AccountPool.from_file('accounts.yaml') as pool:
   не выдаётся за полную. Итоги по аккаунту — в USDT/USDC/USD (1:1; VST демо BingX — тоже); другие валюты — в
   `totals`. Символ записи журнала (`keep_items=True` → `report.items`) — символ SDK (`'BTC/USDT:USDT'`), а не id
   рынка биржи; `account_report(symbols=['BTC/USDT:USDT'])` — отчёт по этим символам (журнал, позиции,
-  нереализованный PnL), equity — всего аккаунта. Сверено на демо Bybit / Binance / OKX / BingX (2026-11-04):
+  нереализованный PnL), equity — всего аккаунта. У записи `realized` — `closed_size` (сколько позиции в базовой
+  валюте закрыла сделка) и `position_closed` (True — закрыта целиком, False — частично) там, где журнал биржи это
+  однозначно отдаёт (Bybit linear, OKX linear-контракты, Hyperliquid перпы), иначе `None`. Сверено на демо Bybit / Binance / OKX / BingX (2026-11-04):
   equity = ответ биржи, реализованный PnL и комиссии своих сделок = журнал операций, фандинг = журнал биржи
   и −размер × mark × ставка.
 - **Фандинг одного символа** (`ex.funding_paid(symbol, since=, until=)`): записи фандинга за окно из того же журнала,

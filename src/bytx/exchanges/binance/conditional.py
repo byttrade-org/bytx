@@ -297,8 +297,11 @@ def check_oco(ctx: Ctx) -> None:
 
 def _leg_ids(cid: str) -> tuple[str, str]:
     # legs are separate orders: attribution goes by each leg's clientOrderId (Broker docs); if it does not fit in 36
-    # with the prefix, the transport shortens it deterministically (hash of the whole id), legs do not collide
-    return f'{cid}A', f'{cid}B'
+    # with the prefix, the transport shortens it deterministically (hash of the whole id), legs do not collide. Without
+    # a transport prefix the leg id must fit in 36 itself: the base is cut from the end (the client_id_prefix tag is at
+    # the start — owns() still sees it); the OCO is reconciled by listClientOrderId (the full cid)
+    base = cid[:35]
+    return f'{base}A', f'{base}B'
 
 
 async def place_oco(ctx: Ctx) -> OcoOrder:

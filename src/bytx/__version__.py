@@ -1,5 +1,5 @@
-__version__ = '0.2.11'
-__version_info__ = (0, 2, 11)
+__version__ = '0.2.12b1'
+__version_info__ = (0, 2, 12)
 
 __title__ = 'bytx'
 __description__ = 'bytx — typed async Python SDK for crypto exchanges by BYTtrade'

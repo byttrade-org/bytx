@@ -1141,7 +1141,10 @@ async with AccountPool.from_file('accounts.yaml') as pool:
   passed off as complete. Per-account totals are in USDT/USDC/USD (1:1; BingX demo VST too); other currencies are
   in `totals`. The symbol of a ledger record (`keep_items=True` → `report.items`) is the SDK symbol
   (`'BTC/USDT:USDT'`), not the exchange market id; `account_report(symbols=['BTC/USDT:USDT'])` — a report for these
-  symbols (ledger, positions, unrealized PnL), equity — of the whole account. Checked on Bybit / Binance / OKX /
+  symbols (ledger, positions, unrealized PnL), equity — of the whole account. A `realized` record carries
+  `closed_size` (how much of the position, in base currency, the trade closed) and `position_closed` (True — closed in
+  full, False — partially) where the exchange ledger reports it unambiguously (Bybit linear, OKX linear contracts,
+  Hyperliquid perps), otherwise `None`. Checked on Bybit / Binance / OKX /
   BingX demo (2026-11-04): equity = the exchange response, realized PnL and fees of own trades = the ledger,
   funding = the exchange ledger and −size × mark × rate.
 - **Funding of one symbol** (`ex.funding_paid(symbol, since=, until=)`): funding entries for the window from the same

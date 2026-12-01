@@ -8,7 +8,9 @@
   https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint#retrieve-a-users-fills-by-time
   ``closedPnl`` — realized PnL, ``fee`` — «the total fee, inclusive of builderFee» (+ paid),
   ``feeToken``; «Returns at most 2000 fills per response and only the 10000 most recent fills are
-  available»; pagination — «use the last returned timestamp as the next startTime».
+  available»; pagination — «use the last returned timestamp as the next startTime». Closed size of realized —
+  from ``startPosition`` (position before the trade) and ``sz`` (in coins), ``side`` B/A; perps only (``dir`` with
+  Long/Short).
 - Funding — POST /info {type: userFunding} (perpetuals): ``delta.usdc`` — balance change
   (sign in the docs example: long with rate > 0 → negative); ≤ 500 records per response, same pagination.
 """
@@ -17,7 +19,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from bytx.errors import ConfigError
-from bytx.exchanges._income_common import Pages, add, integer, num
+from bytx.exchanges._income_common import Pages, add, close_part, integer, num
 from bytx.portfolio import IncomeResult
 
 FILLS_PAGE = 2000
@@ -65,7 +67,10 @@ def parse_fills(result: IncomeResult, seen: set, rows: list, since: int, until: 
             continue
         fresh += 1
         fee = num(r.get('fee'))
-        add(result, seen, key + ('realized',), kind='realized', amount=r.get('closedPnl'), **common)
+        perp = 'Long' in str(r.get('dir')) or 'Short' in str(r.get('dir'))
+        size, closed = close_part(r.get('sz'), r.get('startPosition'), {'B': True, 'A': False}.get(str(r.get('side'))))
+        add(result, seen, key + ('realized',), kind='realized', amount=r.get('closedPnl'),
+            closed_size=size if perp else None, position_closed=closed if perp else None, **common)
         if fee:
             add(result, seen, key + ('fee',), kind='fee', amount=-fee, **common)
         seen.add(key)

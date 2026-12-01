@@ -9,6 +9,10 @@
   rebate»; ``balChg`` — «Signed change in account balance». Subtypes (``subType``, ``px`` description):
   1–6 and 204–209 — trades, 100–107 — liquidation, 112/113 — delivery, 173 — «Funding fee expense»,
   174 — «Funding fee income».
+  Closed size of realized: ``sz`` — «For FUTURES / SWAP / OPTION, it is fill quantity … the unit is contract»
+  (× ctVal, linear only). Subtypes close / liquidation / delivery close the position unambiguously; 1 / 2 (Buy / Sell
+  in net mode) may flip the position — closed size unknown (None). In full: 104–107 «Liquidation …», 112 / 113
+  «Delivery …»; the others have no such flag in the journal (None).
 """
 from __future__ import annotations
 
@@ -21,6 +25,8 @@ TRADE_SUBTYPES = frozenset({'1', '2', '3', '4', '5', '6', '204', '205', '206', '
 LIQUIDATION_SUBTYPES = frozenset({'100', '101', '102', '103', '104', '105', '106', '107'})
 DELIVERY_SUBTYPES = frozenset({'112', '113'})
 FUNDING_SUBTYPES = frozenset({'173', '174'})
+CLOSE_SUBTYPES = frozenset({'5', '6', '208', '209'}) | LIQUIDATION_SUBTYPES | DELIVERY_SUBTYPES
+FULL_CLOSE_SUBTYPES = frozenset({'104', '105', '106', '107'}) | DELIVERY_SUBTYPES
 LIMIT = 100
 RECENT_DAYS = 7
 ARCHIVE_DAYS = 90
@@ -36,7 +42,13 @@ async def equity(ex: Any) -> dict[str, float]:
     return parse_equity(await ex._call(ex.ccxt.privateGetAccountBalance))
 
 
-def parse_rows(result: IncomeResult, seen: set, rows: list, since: int, until: int) -> None:
+def _contract_size(ex: Any, inst: Any) -> Optional[float]:
+    m = next((e for e in (getattr(ex.ccxt, 'markets_by_id', None) or {}).get(inst) or []
+              if isinstance(e, dict) and e.get('contract')), None)
+    return num(m.get('contractSize')) if m and m.get('linear') else None
+
+
+def parse_rows(result: IncomeResult, seen: set, rows: list, since: int, until: int, ex: Any = None) -> None:
     for r in rows or []:
         sub = str(r.get('subType'))
         bill = r.get('billId')
@@ -45,7 +57,11 @@ def parse_rows(result: IncomeResult, seen: set, rows: list, since: int, until: i
             add(result, seen, (bill, 'funding'), kind='funding', amount=r.get('balChg'), **common)
             continue
         if sub in TRADE_SUBTYPES or sub in LIQUIDATION_SUBTYPES or sub in DELIVERY_SUBTYPES:
-            add(result, seen, (bill, 'realized'), kind='realized', amount=r.get('pnl'), **common)
+            cs = _contract_size(ex, r.get('instId')) if ex is not None and sub in CLOSE_SUBTYPES else None
+            sz = num(r.get('sz'))
+            add(result, seen, (bill, 'realized'), kind='realized', amount=r.get('pnl'),
+                closed_size=sz * cs if cs and sz else None,
+                position_closed=True if sub in FULL_CLOSE_SUBTYPES else None, **common)
             add(result, seen, (bill, 'fee'), kind='fee', amount=r.get('fee'), **common)
 
 
@@ -62,7 +78,7 @@ async def income(ex: Any, since: int, until: int, *, symbols: Optional[list] = N
         if after:
             params['after'] = after
         rows = ((await ex._call(method, params)) or {}).get('data') or []
-        parse_rows(result, seen, rows, since, until)
+        parse_rows(result, seen, rows, since, until, ex)
         if len(rows) < LIMIT:
             break
         oldest = rows[-1]

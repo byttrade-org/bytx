@@ -14,13 +14,16 @@
   Without ``category`` the log returns all markets («Product type spot, linear, option, inverse…»), and the ids of
   spot and the USDT perpetual are the same ('BTCUSDT') — the record's market type comes from ``category``
   (:data:`CATEGORY_MARKET`).
+  Closed size of realized: ``qty`` — «quantity for each trade entry … does not have direction», ``size`` — «The rest
+  position size after the trade is executed, and it has direction, i.e., short with "-"»; position before the trade =
+  size ∓ qty. ``closed_size`` — linear only (inverse qty is in USD contracts).
 """
 from __future__ import annotations
 
 from typing import Any, Optional
 
 from bytx.exchanges._funding_history import bybit_settlement_side
-from bytx.exchanges._income_common import DAY_MS, Pages, add, check_depth, num
+from bytx.exchanges._income_common import DAY_MS, Pages, add, check_depth, close_part, dec, num
 from bytx.portfolio import IncomeResult
 
 REALIZED_TYPES = frozenset({'TRADE', 'SETTLEMENT', 'DELIVERY', 'LIQUIDATION', 'ADL'})
@@ -54,8 +57,19 @@ def parse_rows(result: IncomeResult, seen: set, rows: list, since: int, until: i
             side = bybit_settlement_side(r)
             add(result, seen, base + (side, 'funding'), kind='funding', amount=r.get('funding'), side=side,
                 **common)
-        if r.get('type') in REALIZED_TYPES and num(r.get('cashFlow')):
-            add(result, seen, base + ('realized',), kind='realized', amount=r.get('cashFlow'), **common)
+        size, closed = _close(r) if r.get('type') in REALIZED_TYPES else (None, None)
+        if r.get('type') in REALIZED_TYPES and (num(r.get('cashFlow')) or closed is not None):
+            add(result, seen, base + ('realized',), kind='realized', amount=r.get('cashFlow'), closed_size=size,
+                position_closed=closed, **common)
+
+
+def _close(r: dict) -> tuple[Optional[float], Optional[bool]]:
+    qty, after = dec(r.get('qty')), dec(r.get('size'))
+    buy = {'Buy': True, 'Sell': False}.get(str(r.get('side')))
+    if qty is None or after is None or buy is None:
+        return None, None
+    size, closed = close_part(qty, after - qty if buy else after + qty, buy)
+    return (size if r.get('category') == 'linear' else None), closed
 
 
 async def income(ex: Any, since: int, until: int, *, symbols: Optional[list] = None,

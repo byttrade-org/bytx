@@ -59,7 +59,10 @@ class IncomeItem:
     ``side`` — the position side ('long' / 'short') of a funding record where the exchange reports it (Bybit
     SETTLEMENT: in hedge mode a row per side); otherwise None. ``market`` — the record's market type ('spot' /
     'swap' / 'future' / 'option') where one log covers markets with the same ids (Bybit UTA: ``category``); None —
-    the client's market."""
+    the client's market.
+    ``closed_size`` — for ``realized``: how much of the position (in base currency) this trade closed, where the
+    exchange reports it unambiguously (Bybit linear, OKX linear contracts, Hyperliquid perps); ``position_closed`` —
+    True if the position was closed in full (False — partially). Whatever the exchange does not report — None."""
 
     ts: int
     kind: IncomeKind
@@ -69,6 +72,8 @@ class IncomeItem:
     id: Optional[str] = None
     side: Optional[str] = None
     market: Optional[str] = None
+    closed_size: Optional[float] = None
+    position_closed: Optional[bool] = None
 
 
 @dataclass(slots=True)
