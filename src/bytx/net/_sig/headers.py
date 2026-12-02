@@ -13,7 +13,7 @@ and the broker share of the fees goes to ccxt:
   the caller's own cid no tag is sent. So with our own code
   (OKX_BROKER_CODE) tag = code is set on ALL placement requests (see
   _install_okx_sign); without a code, tag is not sent at all;
-- bybit: options['brokerId'] ('CCXT') — Referer header;
+- bybit: options['brokerId'] ('CCXT') — Referer header (REST) and ``header.Referer`` of WS Trade (``watch`` wrapper);
 - bingx: header X-SOURCE-KEY = options['broker'] or 'CCXT' (cannot be disabled via
   options; the BingX signature covers only params, not headers);
 - bitget: header X-CHANNEL-API-CODE = options['broker'] ('p4sve' — the ccxt code) on all
@@ -278,12 +278,35 @@ def _apply_okx(exchange, first: bool) -> str:
 
 # ─── bybit ──────────────────────────────────────────────────────────────────
 
-def _apply_bybit(exchange) -> str:
+def _bybit_ws_referer(exchange) -> None:
+    """Bybit WS Trade (``order.create`` / ``order.amend`` / ``order.cancel``): ccxt puts only X-BAPI-TIMESTAMP /
+    X-BAPI-RECV-WINDOW into ``header``. Docs v5/websocket/trade/guideline: ``header.Referer`` — «The referer
+    identifier for API broker user» → we set our BYBIT_BROKER_ID (as the Referer header on REST); not set — no
+    field. The value is read from options on every request (as the REST ``sign``)."""
+    original_watch = exchange.watch
+
+    def watch(url, message_hash, message=None, *args, **kwargs):
+        if isinstance(message, dict) and str(message.get('op', '')).startswith('order.') \
+                and isinstance(message.get('header'), dict):
+            referer = (exchange.options or {}).get('brokerId')
+            if referer:
+                message['header']['Referer'] = referer
+            else:
+                message['header'].pop('Referer', None)
+        return original_watch(url, message_hash, message, *args, **kwargs)
+
+    exchange.watch = watch
+    exchange._bytx_bybit_ws_referer = True
+
+
+def _apply_bybit(exchange, first: bool = False) -> str:
     referer = _env(ENV_BYBIT, exchange=exchange)
     if referer:
         exchange.options['brokerId'] = referer
     else:
         exchange.options.pop('brokerId', None)   # no key → no Referer header
+    if first and callable(getattr(exchange, 'watch', None)):
+        _bybit_ws_referer(exchange)
     return _flag(ENV_BYBIT, referer)
 
 
@@ -579,7 +602,7 @@ def apply_broker_ids(exchange, config: Optional[BrokerConfig] = None) -> None:
     elif ex_id in ('okx', 'myokx', 'okxus'):
         info = _apply_okx(exchange, first)
     elif ex_id == 'bybit':
-        info = _apply_bybit(exchange)
+        info = _apply_bybit(exchange, first)
     elif ex_id == 'bingx':
         info = _apply_bingx(exchange, first)
     elif ex_id == 'bitget':

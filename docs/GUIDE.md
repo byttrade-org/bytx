@@ -551,6 +551,8 @@ async with ex.order_tracker('BTC/USDT') as orders, ex.dead_man_switch(30):
 - orders over WS with REST fallback (`ws_place_order`, `ws_amend_order`, `ws_cancel_order`); OKX sends the market
   `instIdCode` (a market without one goes via REST); a rejected WS cancel (other than "no such order") is repeated via
   REST — cancel is idempotent;
+- `warm_orders(symbol)` — open the separate WS trading connection in advance (Binance WS API, Bybit v5/trade), so the
+  first WS order does not pay for the handshake; `False` — nothing to warm (REST or the private-stream connection);
 - `orders.track(order)` — show a just-sent order in the tracker before its WS event;
 - `OrderTracker` / `PositionTracker` — state from private WS, REST reconciliation after a disconnect;
 - `OrderBook`: `spread_bps`, `microprice`, `imbalance`, `depth`, `fill_price(notional=…)`;

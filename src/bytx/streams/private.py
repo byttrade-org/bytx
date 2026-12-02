@@ -9,9 +9,17 @@ bypass them, so WS is used only where attribution is preserved:
 
 - okx — ``create_order_ws`` builds the request via ``create_order_request``; we put our ``tag``
   (OKX_BROKER_CODE) into params ourselves (ccxt also sends ``tag`` over WS);
-- bybit — WS has no ``Referer`` header: own BYBIT_BROKER_ID set → REST;
-- binance — the own-ID cid prefix is added by the REST ``request`` wrapper: when active → REST;
-- hyperliquid — builder fee is added by the REST ``create_orders`` wrapper: when set → REST;
+- bybit — WS Trade accepts ``header.Referer`` («The referer identifier for API broker user», docs
+  v5/websocket/trade/guideline): the ``watch`` wrapper (net._sig.headers) sets our BYBIT_BROKER_ID → WS;
+  demo — no WS Trade (docs v5/demo, «Not support») → REST;
+- binance — the tag is the ``x-<ID>`` prefix in ``newClientOrderId``; WS API ``order.place`` accepts the same
+  parameter (≤ 36 chars, same charset as REST): placement over WS with the prefix (:func:`ws_create_params`), the
+  prefix is stripped from the response (:func:`ws_order_result`). Amend/cancel with an active prefix — REST (lookup by
+  cid with a fallback to the bare/legacy prefix exists only in the REST ``request`` wrapper);
+- hyperliquid — builder fee is added by the REST ``create_orders`` wrapper (approval, retry without builder on
+  refusal): when set → REST. The WS post signature is the same, but ccxt 4.4.65 does not raise WS post response
+  errors (status err → empty list), so a builder refusal cannot be recognised there; testnet 2026-12-02: WS is not
+  faster than REST;
 - bingx, kucoin, bitget, blofin — ccxt has no WS orders → REST;
 - gate — WS order ``req_header`` with X-Gate-Channel-Id (WS order_place doc example): the ``watch`` wrapper
   sets our GATE_CHANNEL_ID instead of 'ccxt' (or removes it) — attribution preserved, WS.
@@ -353,11 +361,14 @@ def ws_order_route(ccxt_ex: Any, op: str, symbol: Optional[str] = None) -> tuple
     elif ex_id == 'binance':
         from bytx.exchanges.binance.broker_cid import exchange_binance_cid_config
         cfg = exchange_binance_cid_config(ccxt_ex)
-        if cfg is not None and cfg.active:
-            return False, 'binance: the broker cid prefix is added only on REST'
+        if cfg is not None and op != 'create':
+            return False, 'binance: amend/cancel by cid with the broker prefix — REST only'
     elif ex_id == 'bybit':
-        if (ccxt_ex.options or {}).get('brokerId'):
-            return False, 'bybit: the Referer header (broker id) exists only on REST'
+        if (ccxt_ex.options or {}).get('brokerId') and not getattr(ccxt_ex, '_bytx_bybit_ws_referer', False):
+            return False, 'bybit: Referer is not set on the WS request (wrapper not installed) — REST'
+        from bytx.net.limiter import host_env
+        if host_env(ccxt_ex) == 'demo':   # docs v5/demo: «WS Trade is not supported» (stream-demo …/v5/trade → 404)
+            return False, 'bybit demo: WS Trade is not supported — REST'
     elif ex_id == 'hyperliquid':
         from bytx.exchanges.hyperliquid import builder as hl_builder
         if hl_builder.config_for_exchange(ccxt_ex) is not None:
@@ -365,13 +376,63 @@ def ws_order_route(ccxt_ex: Any, op: str, symbol: Optional[str] = None) -> tuple
     return True, 'ws'
 
 
-def ws_create_params(ccxt_ex: Any, params: dict) -> dict:
-    """params for ``create_order_ws``: on OKX — our broker tag (as in the REST signature)."""
+def ws_create_params(ccxt_ex: Any, params: dict, market_type: str = 'swap') -> dict:
+    """params for ``create_order_ws``: on OKX — our broker tag (as in the REST signature); on Binance — the cid with
+    our ID prefix (as the REST ``request`` wrapper sets it: the same function, the same S9 shortening)."""
     from bytx.net._sig.headers import okx_broker_tag
     tag = okx_broker_tag(ccxt_ex)
     if tag:
         return {**params, 'tag': tag}
+    if str(getattr(ccxt_ex, 'id', '')).lower() == 'binance':
+        from bytx.exchanges.binance.broker_cid import _prefix_create, exchange_binance_cid_config
+        cfg = exchange_binance_cid_config(ccxt_ex)
+        prefix = cfg.prefix_for('spot' if market_type in ('spot', 'margin') else 'futures') if cfg else None
+        cid = params.get('newClientOrderId') or params.get('clientOrderId')
+        if prefix and cid:
+            market = 'spot' if market_type in ('spot', 'margin') else 'futures'
+            out = {k: v for k, v in params.items() if k != 'clientOrderId'}
+            out['newClientOrderId'] = _prefix_create(cid, prefix, cfg, market, 'newClientOrderId')
+            return out
     return params
+
+
+def ws_order_result(ccxt_ex: Any, raw: Any) -> Any:
+    """WS order response: on Binance strip our cid prefix (as the REST ``request`` wrapper does with the response)."""
+    if str(getattr(ccxt_ex, 'id', '')).lower() == 'binance' and isinstance(raw, dict):
+        from bytx.exchanges.binance.broker_cid import exchange_binance_cid_config, strip_binance_response
+        cfg = exchange_binance_cid_config(ccxt_ex)
+        if cfg is not None:
+            strip_binance_response(raw, cfg.known)
+    return raw
+
+
+def ws_order_url(ccxt_ex: Any, market_type: str = 'swap') -> Optional[str]:
+    """URL of the separate WS trading connection that private streams do not open (Binance WS API, Bybit v5/trade);
+    None — orders go over the private-stream connection (OKX, Gate, Hyperliquid)."""
+    ex_id = str(getattr(ccxt_ex, 'id', '')).lower()
+    ws = (getattr(ccxt_ex, 'urls', None) or {}).get('api', {}).get('ws', {})
+    if ex_id == 'binance':
+        return (ws.get('ws-api') or {}).get('spot' if market_type == 'spot' else 'future')
+    if ex_id == 'bybit':
+        return ((ws.get('private') or {}).get('trade')) if isinstance(ws.get('private'), dict) else None
+    return None
+
+
+async def ws_warm(ccxt_ex: Any, market_type: str = 'swap') -> bool:
+    """Warm-up: open (on Bybit — also authenticate) the WS trading connection in advance, so the first pair order does
+    not pay for TCP+TLS+handshake. Already open — True at once. Sends nothing again (ccxt ``client.connect`` is one per
+    URL, authentication is one 'authenticated' subscription)."""
+    url = ws_order_url(ccxt_ex, market_type)
+    if not url:
+        return False
+    ccxt_ex.open()
+    if str(getattr(ccxt_ex, 'id', '')).lower() == 'bybit':
+        await ccxt_ex.authenticate(url)
+        return True
+    client = ccxt_ex.client(url)
+    if not client.connected.done():
+        await client.connect(ccxt_ex.session, 0)
+    return True
 
 
 BUILDERS = {
@@ -383,4 +444,4 @@ BUILDERS = {
 }
 
 __all__ = ['BUILDERS', 'orders', 'trigger_orders', 'fills', 'positions', 'balance', 'position_or_flat', 'positions_or_flat', 'flat_side',
-           'ws_order_route', 'ws_create_params', 'WS_CAPABILITY']
+           'ws_order_route', 'ws_create_params', 'ws_order_result', 'ws_order_url', 'ws_warm', 'WS_CAPABILITY']

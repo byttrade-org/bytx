@@ -3407,7 +3407,8 @@ class Exchange:
         use_ws = self._ws_route('create', request['symbol'], ws=ws)
         if use_ws:
             from bytx.streams.private import ws_create_params
-            fn, order_params = self._ex.create_order_ws, ws_create_params(self._ex, request['params'])
+            fn, order_params = (self._ex.create_order_ws,
+                                ws_create_params(self._ex, request['params'], self.market_type))
         else:
             fn, order_params = self._ex.create_order, request['params']
         try:
@@ -3425,6 +3426,9 @@ class Exchange:
             if failure is e or not isinstance(failure, BytxError):
                 raise
             raise failure from failure.__cause__
+        if use_ws:
+            from bytx.streams.private import ws_order_result
+            raw = ws_order_result(self._ex, raw)   # Binance: strip our cid prefix, as the REST wrapper does
         self._remember_algo(raw)
         order = self._order(raw, fallback=request)
         if self.market_type == 'spot' and request['type'] == 'market':
@@ -3438,6 +3442,19 @@ class Exchange:
         if request.get('tp_sl'):
             await self._protect(order, request)
         return order
+
+    async def warm_orders(self, symbol: Optional[str] = None) -> bool:
+        """Warm up WS orders: open (on Bybit — also authenticate) the trading connection in advance, if placement for
+        the symbol goes over WS and the exchange keeps it separate from private streams (Binance WS API, Bybit
+        v5/trade). True — the connection is ready; False — nothing to warm (the order goes over REST or over the
+        private-stream connection). A connection error is raised as is: warm-up can be retried, the first order opens
+        the connection itself. ccxt keeps an open connection alive with pings; calling this periodically is cheap."""
+        await self.connect()
+        s = self.symbol(symbol) if symbol else None
+        if not self._ws_route('create', s, ws=True):  # type: ignore[arg-type]
+            return False
+        from bytx.streams.private import ws_warm
+        return await ws_warm(self._ex, self.market_type)
 
     async def ws_amend_order(self, symbol: str, order_id: str, *, price: Optional[float] = None,
                              size: Optional[float] = None, side: Optional[Side] = None,

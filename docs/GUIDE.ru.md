@@ -537,6 +537,8 @@ async with ex.order_tracker('BTC/USDT') as orders, ex.dead_man_switch(30):
 
 - ордера через WS с откатом на REST (`ws_place_order`, `ws_amend_order`, `ws_cancel_order`); OKX шлёт `instIdCode`
   рынка (рынок без кода — через REST); отказ WS-отмены (кроме «ордера нет») повторяется по REST;
+- `warm_orders(symbol)` — заранее открыть отдельное WS-соединение торговли (Binance WS API, Bybit v5/trade), чтобы
+  первый WS-ордер не платил за рукопожатие; `False` — прогревать нечего (REST или соединение приватных потоков);
 - `orders.track(order)` — показать только что отправленный ордер в трекере до WS-события;
 - `OrderTracker` / `PositionTracker` — состояние из приватного WS, сверка через REST после обрыва;
 - `OrderBook`: `spread_bps`, `microprice`, `imbalance`, `depth`, `fill_price(notional=…)`;

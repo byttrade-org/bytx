@@ -266,6 +266,8 @@ def build_ccxt(name: str, *, market_type: str = 'swap', api_key: Optional[str] =
     if env is not None:
         _apply_demo(ex, name, market_type, env)
     apply_ccxt_fixes(ex)  # after demo: some fixes change WS URLs
+    from bytx.net.limiter import install_ws_throttle
+    install_ws_throttle(ex)
     return ex
 
 

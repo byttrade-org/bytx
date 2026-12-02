@@ -401,6 +401,25 @@ _registry: 'weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, Token
     weakref.WeakKeyDictionary()
 
 
+def install_ws_throttle(exchange: Any) -> None:
+    """ccxt WS clients: ``Throttler`` refills tokens only while its loop runs, so after idle time EVERY message
+    (including a WS order) waits a full ``rateLimit`` interval (OKX demo 2026-12-02: WS order ack 420 ms vs 320
+    without the wait). Replacement — :class:`TokenBucket` with the same config: same rate and capacity, but refilled
+    by the time since the last take. One per URL, as in ccxt."""
+    if getattr(exchange, '_bytx_ws_throttle', False) or not callable(getattr(exchange, 'client', None)):
+        return
+    original = exchange.client
+
+    def client(url: str) -> Any:
+        c = original(url)
+        if not isinstance(getattr(c, 'throttle', None), TokenBucket):
+            c.throttle = TokenBucket(dict(getattr(exchange, 'tokenBucket', None) or {}), f'ws:{exchange.id}')
+        return c
+
+    exchange.client = client
+    exchange._bytx_ws_throttle = True
+
+
 def limiter_key(exchange_id: str, proxy: Any = None, env: str = 'live') -> str:
     """Shared limiter key: exchange ccxt id + proxy key (one proxy = one IP) or 'direct' + the environment if it has
     its own host (``env`` ≠ 'live', :func:`host_env`): IP limits and bans are per host — a 418 of the demo host does
