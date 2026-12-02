@@ -1,9 +1,10 @@
 """Removes ccxt broker tags from exchange requests.
 
-By default ccxt 4.4.65 tags requests with its own broker identifiers,
+By default ccxt 4.4.85 tags requests with its own broker identifiers,
 and the broker share of the fees goes to ccxt:
 
-- binance: options['broker'] (x-R4BD3S82 spot/margin, x-xcKtGhcu futures) —
+- binance: options['broker'] (x-TKT5PX2F spot/margin, x-cvBPrNm9 USDⓈ-M, x-xcKtGhcu COIN-M; before 4.4.85 —
+  x-R4BD3S82 and x-xcKtGhcu; ccxt 4.4.85 create_order looks up the keys spot / swap / inverse) —
   newClientOrderId prefix when no cid is passed (create_order and implicit
   POST order in sign). An empty value/None does not disable it: ccxt falls back to
   the built-in default, so we set our own or a neutral prefix;
@@ -75,8 +76,8 @@ from bytx.exchanges.binance.broker_cid import (
     install_binance_cid_prefix,
 )
 
-# Built-in ccxt 4.4.65 broker IDs — must never reach the exchange.
-CCXT_BINANCE_BROKER_IDS = frozenset({'x-R4BD3S82', 'x-xcKtGhcu'})
+# Built-in ccxt 4.4.85 broker IDs and earlier ones (x-R4BD3S82 — spot before 4.4.85) — must never reach the exchange.
+CCXT_BINANCE_BROKER_IDS = frozenset({'x-TKT5PX2F', 'x-cvBPrNm9', 'x-R4BD3S82', 'x-xcKtGhcu'})
 CCXT_OKX_BROKER_ID = 'e847386590ce4dBC'
 CCXT_BYBIT_BROKER_ID = 'CCXT'
 CCXT_BINGX_SOURCE_KEY = 'CCXT'
@@ -101,7 +102,7 @@ NEUTRAL_BINANCE_PREFIX = 'bx-'
 NEUTRAL_OKX_PREFIX = 'bx'
 
 _BINANCE_SPOT_TYPES = ('spot', 'margin')
-_BINANCE_FUTURES_TYPES = ('future', 'delivery', 'swap', 'option')
+_BINANCE_FUTURES_TYPES = ('future', 'delivery', 'swap', 'inverse', 'option')
 _BINANCE_PREFIX_RE = re.compile(r'^[.A-Z:/a-z0-9_-]{1,14}$')   # 14 + 22 ≤ 36
 _OKX_CODE_RE = re.compile(r'^[A-Za-z0-9]{1,16}$')               # tag ≤ 16, 16 + 16 ≤ 32
 _OKX_ORDER_PATHS = frozenset({'trade/order', 'trade/order-algo', 'trade/batch-orders'})

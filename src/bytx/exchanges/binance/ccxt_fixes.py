@@ -527,7 +527,20 @@ def apply(exchange: Any) -> None:
         _patch_spot_user_data(exchange)
         _patch_client_routing(exchange)
         _use_agg_trades_on_futures(exchange)
+        _drop_ws_post_only(exchange)
     setattr(exchange, _APPLIED_ATTR, True)
+
+
+def _drop_ws_post_only(ex: Any) -> None:
+    """WS API order.place: ccxt ``create_order_ws`` merges the request with the original params and sends ``postOnly`` —
+    the docs (Place new order, spot and USDⓈ-M) have no such parameter; spot answers -1104 «Not all sent parameters were
+    read» (demo 2026-12-02, ccxt 4.4.65 and 4.4.85). Post-only is already in the request: LIMIT_MAKER (spot) / timeInForce GTX."""
+    original = ex.sign_params
+
+    def sign_params(params={}):  # noqa: B006 — ccxt signature
+        return original({k: v for k, v in (params or {}).items() if k != 'postOnly'})
+
+    ex.sign_params = sign_params
 
 
 _BID_ASK_KEYS = ('bid', 'bidVolume', 'ask', 'askVolume')

@@ -230,14 +230,27 @@ async def resolve_master_address(ex: Any) -> None:
 
 
 def _patch_balance(ex: Any) -> None:
-    """fetch_balance without an explicit type: on unified / portfolio margin — the spot balance (USDC: total − hold)."""
+    """fetch_balance without an explicit type: on unified / portfolio margin — the spot balance (USDC: total − hold).
+    Perps: free USDC is clearinghouseState ``withdrawable``, as before ccxt 4.4.85 (there, in cross — total − totalMarginUsed)."""
     original = ex.fetch_balance
 
     async def fetch_balance(params: Any = None) -> Any:
         params = dict(params or {})
         if 'type' not in params and await spot_collateral(ex):
             params['type'] = 'spot'
-        return await original(params)
+        result = await original(params)
+        info = result.get('info') if isinstance(result, dict) else None
+        usdc = result.get('USDC') if isinstance(result, dict) else None
+        if isinstance(info, dict) and 'marginSummary' in info and isinstance(usdc, dict):
+            free = ex.safe_number(info, 'withdrawable')
+            total = usdc.get('total')
+            if free is not None:
+                used = total - free if total is not None else None
+                usdc.update(free=free, used=used)
+                for key, value in (('free', free), ('used', used)):
+                    if isinstance(result.get(key), dict):
+                        result[key]['USDC'] = value
+        return result
 
     ex.fetch_balance = fetch_balance
 

@@ -32,10 +32,10 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "ccxt==4.4.65",
+    "ccxt==4.4.85",
     "pydantic>=2.5,<3",
     "loguru>=0.7,<1",
-    "aiohttp>=3.9,<4",
+    "aiohttp>=3.14.4,<4",  # 3.14.4 — first release without known vulnerabilities (pip-audit)
 ]
 
 [project.optional-dependencies]

@@ -1,4 +1,4 @@
-__version__ = '0.2.12b3'
+__version__ = '0.2.12b4'
 __version_info__ = (0, 2, 12)
 
 __title__ = 'bytx'

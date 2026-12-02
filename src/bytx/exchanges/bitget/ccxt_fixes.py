@@ -7,6 +7,8 @@ Reference — https://www.bitget.com/docs/classic/ (Classic Account, Futures/Spo
   ``paptrading: 1`` header on the same host and same symbols; WS — ``wss://wspap.bitget.com``.
   ccxt in sandbox maps symbols to ``S…/SUSDT`` (productType SUSDT-FUTURES — not in docs, empty on the
   exchange), forbids spot, sends ``PAPTRADING`` without ``Content-Type`` (exchange answers 40007).
+- **Markets: S product types.** ccxt 4.4.85 ``fetch_markets`` always (live too) also requests ``SUSDT-FUTURES`` /
+  ``SCOIN-FUTURES`` / ``SUSDC-FUTURES`` — Get Contract Config docs don't have them; an empty list without a request.
 - **Futures amount step** (Get Contract Config): «the quantity of the order must be greater than
   minTradeNum and is a multiple of sizeMultiplier» — ccxt takes the step from ``minTradeNum``.
 - **WS Depth Channel** (``books``): the docs have no ``checksum`` field — integrity via ``seq`` / ``pseq`` («The serial
@@ -373,8 +375,23 @@ def _fix_leverage(exchange: Any) -> None:
     exchange.parse_leverage = parse_leverage
 
 
+_S_PRODUCT_TYPES = frozenset({'SUSDT-FUTURES', 'SCOIN-FUTURES', 'SUSDC-FUTURES'})
+
+
+def _fix_s_product_markets(exchange: Any) -> None:
+    original = exchange.publicMixGetV2MixMarketContracts
+
+    async def contracts(params={}, *args, **kwargs):  # noqa: B006 — ccxt signature
+        if (params or {}).get('productType') in _S_PRODUCT_TYPES:
+            return {'code': '00000', 'msg': 'success', 'data': []}
+        return await original(params, *args, **kwargs)
+
+    exchange.publicMixGetV2MixMarketContracts = contracts
+
+
 def apply(exchange: Any) -> None:
     _fix_demo(exchange)
+    _fix_s_product_markets(exchange)
     _fix_leverage(exchange)
     _fix_hedge_sides(exchange)
     _fix_batch_cancel(exchange)
