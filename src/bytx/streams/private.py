@@ -23,6 +23,7 @@ bypass them, so WS is used only where attribution is preserved:
 - bingx, kucoin, bitget, blofin — ccxt has no WS orders → REST;
 - gate — WS order ``req_header`` with X-Gate-Channel-Id (WS order_place doc example): the ``watch`` wrapper
   sets our GATE_CHANNEL_ID instead of 'ccxt' (or removes it) — attribution preserved, WS.
+  Gate orders currently go over REST (:data:`GATE_WS_ORDERS`): testnet 2026-12-02 — WS 1.3 s vs REST 0.33 s.
 """
 from __future__ import annotations
 
@@ -33,6 +34,10 @@ from bytx import convert
 from bytx.errors import NotSupported
 from bytx.streams.supervisor import Feed, FeedSpec
 from bytx.types import Position
+
+# Gate: orders over REST (owner 2026-12-02: on testnet REST 0.33 s, WS 1.3 s). Set True to return to WS if WS turns out
+# faster on a live key; the tag on the WS path (``watch`` wrapper) keeps working.
+GATE_WS_ORDERS = False
 
 # ccxt capability for a WS order operation.
 WS_CAPABILITY = {'create': 'createOrderWs', 'edit': 'editOrderWs', 'cancel': 'cancelOrderWs'}
@@ -369,6 +374,8 @@ def ws_order_route(ccxt_ex: Any, op: str, symbol: Optional[str] = None) -> tuple
         from bytx.net.limiter import host_env
         if host_env(ccxt_ex) == 'demo':   # docs v5/demo: «WS Trade is not supported» (stream-demo …/v5/trade → 404)
             return False, 'bybit demo: WS Trade is not supported — REST'
+    elif ex_id == 'gate' and not GATE_WS_ORDERS:
+        return False, 'gate: orders over REST (faster than WS on testnet)'
     elif ex_id == 'hyperliquid':
         from bytx.exchanges.hyperliquid import builder as hl_builder
         if hl_builder.config_for_exchange(ccxt_ex) is not None:
