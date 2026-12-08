@@ -65,10 +65,10 @@ dev = [
 
 [project.urls]
 Homepage = "https://byttrade.com"
-Repository = "https://github.com/byttrade/bytx"
-Documentation = "https://github.com/byttrade/bytx/blob/main/docs/GUIDE.md"
-Issues = "https://github.com/byttrade/bytx/issues"
-Changelog = "https://github.com/byttrade/bytx/releases"
+Repository = "https://github.com/byttrade-org/bytx"
+Documentation = "https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.md"
+Issues = "https://github.com/byttrade-org/bytx/issues"
+Changelog = "https://github.com/byttrade-org/bytx/releases"
 
 [tool.hatch.version]
 path = "src/bytx/__version__.py"

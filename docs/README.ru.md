@@ -1,15 +1,15 @@
 # bytx — от [BYTtrade](https://byttrade.com)
 
-[English](https://github.com/byttrade/bytx/blob/main/README.md) | **Русский** | [中文](https://github.com/byttrade/bytx/blob/main/docs/README.zh-CN.md) | [Español](https://github.com/byttrade/bytx/blob/main/docs/README.es.md) | [Português](https://github.com/byttrade/bytx/blob/main/docs/README.pt-BR.md) | [日本語](https://github.com/byttrade/bytx/blob/main/docs/README.ja.md) | [한국어](https://github.com/byttrade/bytx/blob/main/docs/README.ko.md) | [Türkçe](https://github.com/byttrade/bytx/blob/main/docs/README.tr.md)
+[English](https://github.com/byttrade-org/bytx/blob/main/README.md) | **Русский** | [中文](https://github.com/byttrade-org/bytx/blob/main/docs/README.zh-CN.md) | [Español](https://github.com/byttrade-org/bytx/blob/main/docs/README.es.md) | [Português](https://github.com/byttrade-org/bytx/blob/main/docs/README.pt-BR.md) | [日本語](https://github.com/byttrade-org/bytx/blob/main/docs/README.ja.md) | [한국어](https://github.com/byttrade-org/bytx/blob/main/docs/README.ko.md) | [Türkçe](https://github.com/byttrade-org/bytx/blob/main/docs/README.tr.md)
 
 [![PyPI](https://img.shields.io/pypi/v/bytx)](https://pypi.org/project/bytx/)
 [![Python](https://img.shields.io/pypi/pyversions/bytx)](https://pypi.org/project/bytx/)
-[![License](https://img.shields.io/badge/license-source--available-blue)](https://github.com/byttrade/bytx/blob/main/LICENSE)
+[![License](https://img.shields.io/badge/license-source--available-blue)](https://github.com/byttrade-org/bytx/blob/main/LICENSE)
 
 Типизированный **асинхронный** Python SDK для криптобирж. Единый интерфейс для спота и бессрочных фьючерсов
 на Binance, Bybit, OKX, BingX, Hyperliquid, KuCoin, Bitget; в бете: Gate, MEXC, HTX, BloFin (спот и фьючерсы USDT-M).
 
-![Один API для всех бирж](https://raw.githubusercontent.com/byttrade/bytx/main/docs/media/one_api.gif)
+![Один API для всех бирж](https://raw.githubusercontent.com/byttrade-org/bytx/main/docs/media/one_api.gif)
 
 ```bash
 pip install bytx            # + extras: [ws] [fast]
@@ -47,7 +47,7 @@ async for book in ex.stream.order_book('BTC/USDT', depth=20):
     print(book.best_bid, book.best_ask, book.spread_bps, book.imbalance(5))
 ```
 
-![Живой стакан](https://raw.githubusercontent.com/byttrade/bytx/main/docs/media/order_book.gif)
+![Живой стакан](https://raw.githubusercontent.com/byttrade-org/bytx/main/docs/media/order_book.gif)
 
 **Paper-трейдинг** на живом стакане — без ключей и без реальных денег:
 
@@ -58,7 +58,7 @@ ex = create_exchange('binance', paper=True, paper_config=PaperConfig(balance={'U
 order = await ex.buy('BTC/USDT', notional=100)     # проходит по стакану, с реальной комиссией тейкера
 ```
 
-![Paper-трейдинг](https://raw.githubusercontent.com/byttrade/bytx/main/docs/media/paper.gif)
+![Paper-трейдинг](https://raw.githubusercontent.com/byttrade-org/bytx/main/docs/media/paper.gif)
 
 **Спот**, **алгоритмы исполнения**, **размер позиции от риска**:
 
@@ -69,7 +69,7 @@ await ex.algos.twap('BTC/USDT', 'buy', size=0.5, duration=600)       # ещё ch
 await ex.open_position('BTC/USDT', 'long', risk_usdt=50, stop=58_000) # размер от расстояния до стопа
 ```
 
-Больше в [`examples/`](https://github.com/byttrade/bytx/tree/main/examples): рыночные данные, бэктест, сканер
+Больше в [`examples/`](https://github.com/byttrade-org/bytx/tree/main/examples): рыночные данные, бэктест, сканер
 арбитража, сетка, DCA, алерты в Telegram, скальпер, несколько аккаунтов, стратегия с восстановлением после рестарта.
 
 ## Почему bytx
@@ -121,24 +121,24 @@ async with bytx.create_exchange('okx', api_key=key, secret=secret, password=pass
 ## Документация
 
 Полное руководство — все методы, особенности бирж, ошибки, восстановление после рестарта:
-**[docs/GUIDE.ru.md](https://github.com/byttrade/bytx/blob/main/docs/GUIDE.ru.md)**
-([in English](https://github.com/byttrade/bytx/blob/main/docs/GUIDE.md)).
+**[docs/GUIDE.ru.md](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.ru.md)**
+([in English](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.md)).
 
-[Возможности](https://github.com/byttrade/bytx/blob/main/docs/GUIDE.ru.md#возможности) ·
-[Спот](https://github.com/byttrade/bytx/blob/main/docs/GUIDE.ru.md#спот) ·
-[WebSocket](https://github.com/byttrade/bytx/blob/main/docs/GUIDE.ru.md#websocket) ·
-[Скальпинг](https://github.com/byttrade/bytx/blob/main/docs/GUIDE.ru.md#скальпинг) ·
-[Paper-трейдинг](https://github.com/byttrade/bytx/blob/main/docs/GUIDE.ru.md#paper-трейдинг-и-replay) ·
-[Алгоритмы](https://github.com/byttrade/bytx/blob/main/docs/GUIDE.ru.md#алгоритмы-исполнения) ·
-[Размер от риска](https://github.com/byttrade/bytx/blob/main/docs/GUIDE.ru.md#размер-позиции-от-риска) ·
-[Восстановление после рестарта](https://github.com/byttrade/bytx/blob/main/docs/GUIDE.ru.md#восстановление-после-рестарта-и-стратегии) ·
-[Прокси](https://github.com/byttrade/bytx/blob/main/docs/GUIDE.ru.md#прокси-и-несколько-аккаунтов) ·
-[Интеграции](https://github.com/byttrade/bytx/blob/main/docs/GUIDE.ru.md#интеграции-tradingview-telegramdiscord-prometheus-opentelemetry) ·
-[Ошибки](https://github.com/byttrade/bytx/blob/main/docs/GUIDE.ru.md#ошибки)
+[Возможности](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.ru.md#возможности) ·
+[Спот](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.ru.md#спот) ·
+[WebSocket](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.ru.md#websocket) ·
+[Скальпинг](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.ru.md#скальпинг) ·
+[Paper-трейдинг](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.ru.md#paper-трейдинг-и-replay) ·
+[Алгоритмы](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.ru.md#алгоритмы-исполнения) ·
+[Размер от риска](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.ru.md#размер-позиции-от-риска) ·
+[Восстановление после рестарта](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.ru.md#восстановление-после-рестарта-и-стратегии) ·
+[Прокси](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.ru.md#прокси-и-несколько-аккаунтов) ·
+[Интеграции](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.ru.md#интеграции-tradingview-telegramdiscord-prometheus-opentelemetry) ·
+[Ошибки](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.ru.md#ошибки)
 
 ## Лицензия
 
-Бесплатное использование по [BYTtrade Source-Available License](https://github.com/byttrade/bytx/blob/main/LICENSE),
+Бесплатное использование по [BYTtrade Source-Available License](https://github.com/byttrade-org/bytx/blob/main/LICENSE),
 в том числе коммерческое; копировать код в другие библиотеки, публиковать изменённые версии и предлагать как
-хостируемый сервис нельзя. Использует ccxt (MIT), см. [`NOTICE`](https://github.com/byttrade/bytx/blob/main/NOTICE).
+хостируемый сервис нельзя. Использует ccxt (MIT), см. [`NOTICE`](https://github.com/byttrade-org/bytx/blob/main/NOTICE).
 Не является финансовой рекомендацией; торговля криптовалютой связана с риском потерь.

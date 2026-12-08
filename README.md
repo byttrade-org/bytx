@@ -1,15 +1,15 @@
 # bytx — by [BYTtrade](https://byttrade.com)
 
-**English** | [Русский](https://github.com/byttrade/bytx/blob/main/docs/README.ru.md) | [中文](https://github.com/byttrade/bytx/blob/main/docs/README.zh-CN.md) | [Español](https://github.com/byttrade/bytx/blob/main/docs/README.es.md) | [Português](https://github.com/byttrade/bytx/blob/main/docs/README.pt-BR.md) | [日本語](https://github.com/byttrade/bytx/blob/main/docs/README.ja.md) | [한국어](https://github.com/byttrade/bytx/blob/main/docs/README.ko.md) | [Türkçe](https://github.com/byttrade/bytx/blob/main/docs/README.tr.md)
+**English** | [Русский](https://github.com/byttrade-org/bytx/blob/main/docs/README.ru.md) | [中文](https://github.com/byttrade-org/bytx/blob/main/docs/README.zh-CN.md) | [Español](https://github.com/byttrade-org/bytx/blob/main/docs/README.es.md) | [Português](https://github.com/byttrade-org/bytx/blob/main/docs/README.pt-BR.md) | [日本語](https://github.com/byttrade-org/bytx/blob/main/docs/README.ja.md) | [한국어](https://github.com/byttrade-org/bytx/blob/main/docs/README.ko.md) | [Türkçe](https://github.com/byttrade-org/bytx/blob/main/docs/README.tr.md)
 
 [![PyPI](https://img.shields.io/pypi/v/bytx)](https://pypi.org/project/bytx/)
 [![Python](https://img.shields.io/pypi/pyversions/bytx)](https://pypi.org/project/bytx/)
-[![License](https://img.shields.io/badge/license-source--available-blue)](https://github.com/byttrade/bytx/blob/main/LICENSE)
+[![License](https://img.shields.io/badge/license-source--available-blue)](https://github.com/byttrade-org/bytx/blob/main/LICENSE)
 
 A typed **async** Python SDK for crypto exchanges. One interface for spot and perpetual futures on
 Binance, Bybit, OKX, BingX, Hyperliquid, KuCoin, Bitget; in beta: Gate, MEXC, HTX, BloFin (spot and USDT-M futures).
 
-![One API for every exchange](https://raw.githubusercontent.com/byttrade/bytx/main/docs/media/one_api.gif)
+![One API for every exchange](https://raw.githubusercontent.com/byttrade-org/bytx/main/docs/media/one_api.gif)
 
 ```bash
 pip install bytx            # + extras: [ws] [fast]
@@ -50,7 +50,7 @@ async for book in ex.stream.order_book('BTC/USDT', depth=20):
     print(book.best_bid, book.best_ask, book.spread_bps, book.imbalance(5))
 ```
 
-![Live order book](https://raw.githubusercontent.com/byttrade/bytx/main/docs/media/order_book.gif)
+![Live order book](https://raw.githubusercontent.com/byttrade-org/bytx/main/docs/media/order_book.gif)
 
 **Paper trading** on the live order book — no keys, no real money:
 
@@ -61,7 +61,7 @@ ex = create_exchange('binance', paper=True, paper_config=PaperConfig(balance={'U
 order = await ex.buy('BTC/USDT', notional=100)     # walks the book, real taker fee
 ```
 
-![Paper trading](https://raw.githubusercontent.com/byttrade/bytx/main/docs/media/paper.gif)
+![Paper trading](https://raw.githubusercontent.com/byttrade-org/bytx/main/docs/media/paper.gif)
 
 **Spot**, **execution algorithms**, **risk-based sizing**:
 
@@ -72,7 +72,7 @@ await ex.algos.twap('BTC/USDT', 'buy', size=0.5, duration=600)       # also chas
 await ex.open_position('BTC/USDT', 'long', risk_usdt=50, stop=58_000) # size from the stop distance
 ```
 
-More in [`examples/`](https://github.com/byttrade/bytx/tree/main/examples): market data, backtest, arbitrage
+More in [`examples/`](https://github.com/byttrade-org/bytx/tree/main/examples): market data, backtest, arbitrage
 scanner, grid, DCA, Telegram alerts, scalper, multi-account, strategy with restart recovery.
 
 ## Why bytx
@@ -124,24 +124,24 @@ async with bytx.create_exchange('okx', api_key=key, secret=secret, password=pass
 ## Documentation
 
 The full guide — every method, exchange specifics, errors, recovery after a restart:
-**[docs/GUIDE.md](https://github.com/byttrade/bytx/blob/main/docs/GUIDE.md)**
-([на русском](https://github.com/byttrade/bytx/blob/main/docs/GUIDE.ru.md)).
+**[docs/GUIDE.md](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.md)**
+([на русском](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.ru.md)).
 
-[Features](https://github.com/byttrade/bytx/blob/main/docs/GUIDE.md#features) ·
-[Spot](https://github.com/byttrade/bytx/blob/main/docs/GUIDE.md#spot) ·
-[WebSocket](https://github.com/byttrade/bytx/blob/main/docs/GUIDE.md#websocket) ·
-[Scalping](https://github.com/byttrade/bytx/blob/main/docs/GUIDE.md#scalping) ·
-[Paper trading](https://github.com/byttrade/bytx/blob/main/docs/GUIDE.md#paper-trading-and-replay) ·
-[Algorithms](https://github.com/byttrade/bytx/blob/main/docs/GUIDE.md#execution-algorithms) ·
-[Risk sizing](https://github.com/byttrade/bytx/blob/main/docs/GUIDE.md#risk-based-position-sizing) ·
-[Restart recovery](https://github.com/byttrade/bytx/blob/main/docs/GUIDE.md#restart-recovery-and-strategies) ·
-[Proxies](https://github.com/byttrade/bytx/blob/main/docs/GUIDE.md#proxies-and-multiple-accounts) ·
-[Integrations](https://github.com/byttrade/bytx/blob/main/docs/GUIDE.md#integrations-tradingview-telegramdiscord-prometheus-opentelemetry) ·
-[Errors](https://github.com/byttrade/bytx/blob/main/docs/GUIDE.md#errors)
+[Features](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.md#features) ·
+[Spot](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.md#spot) ·
+[WebSocket](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.md#websocket) ·
+[Scalping](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.md#scalping) ·
+[Paper trading](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.md#paper-trading-and-replay) ·
+[Algorithms](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.md#execution-algorithms) ·
+[Risk sizing](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.md#risk-based-position-sizing) ·
+[Restart recovery](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.md#restart-recovery-and-strategies) ·
+[Proxies](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.md#proxies-and-multiple-accounts) ·
+[Integrations](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.md#integrations-tradingview-telegramdiscord-prometheus-opentelemetry) ·
+[Errors](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.md#errors)
 
 ## License
 
-Free to use under the [BYTtrade Source-Available License](https://github.com/byttrade/bytx/blob/main/LICENSE),
+Free to use under the [BYTtrade Source-Available License](https://github.com/byttrade-org/bytx/blob/main/LICENSE),
 including commercially; copying the code into other libraries, modified versions and hosted services are not
-permitted. Uses ccxt (MIT), see [`NOTICE`](https://github.com/byttrade/bytx/blob/main/NOTICE).
+permitted. Uses ccxt (MIT), see [`NOTICE`](https://github.com/byttrade-org/bytx/blob/main/NOTICE).
 Not financial advice; trading cryptocurrency carries a risk of loss.

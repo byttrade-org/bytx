@@ -9,7 +9,7 @@ Gate、MEXC、HTX、BloFin（现货和 USDT-M 合约）处于 beta 阶段。现�
 > 完整文档：[docs/GUIDE.md](GUIDE.md)（英文）
 
 
-![bytx](https://raw.githubusercontent.com/byttrade/bytx/main/docs/media/one_api.gif)
+![bytx](https://raw.githubusercontent.com/byttrade-org/bytx/main/docs/media/one_api.gif)
 
 ## 安装
 

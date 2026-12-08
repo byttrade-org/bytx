@@ -9,7 +9,7 @@ reconexión inteligente, un proxy por cuenta y herramientas para scalping.
 > Documentación completa: [docs/GUIDE.md](GUIDE.md) (inglés)
 
 
-![bytx](https://raw.githubusercontent.com/byttrade/bytx/main/docs/media/one_api.gif)
+![bytx](https://raw.githubusercontent.com/byttrade-org/bytx/main/docs/media/one_api.gif)
 
 ## Instalación
 

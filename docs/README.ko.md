@@ -9,7 +9,7 @@ Hyperliquid, KuCoin, Bitget, 베타: Gate, MEXC, HTX, BloFin(현물 및 USDT-M �
 > 전체 문서: [docs/GUIDE.md](GUIDE.md) (영어)
 
 
-![bytx](https://raw.githubusercontent.com/byttrade/bytx/main/docs/media/one_api.gif)
+![bytx](https://raw.githubusercontent.com/byttrade-org/bytx/main/docs/media/one_api.gif)
 
 ## 설치
 

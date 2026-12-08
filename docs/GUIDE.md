@@ -980,7 +980,7 @@ result = await run_strategy(Mine(), ex)                                 # live /
 result = await ex.replay.run(lambda ex: run_strategy(Mine(), ex))      # replay a recording
 ```
 
-Example — [`examples/10_strategy_restart.py`](https://github.com/byttrade/bytx/blob/main/examples/10_strategy_restart.py). The `bytx.recovery` and
+Example — [`examples/10_strategy_restart.py`](https://github.com/byttrade-org/bytx/blob/main/examples/10_strategy_restart.py). The `bytx.recovery` and
 `bytx.strategy` modules aren't imported until used: the order path without a store costs one check.
 
 ## Bitget and Gate (Gate — beta)
@@ -1318,7 +1318,7 @@ instrument(ex)                             # OpenTelemetry spans
 
 ## Examples
 
-[`examples/`](https://github.com/byttrade/bytx/tree/main/examples): trading basics ([`00_trading_basics.py`](https://github.com/byttrade/bytx/blob/main/examples/00_trading_basics.py) — authentication, spot and futures, limit orders: place / amend / cancel, reducing a position), market data and order book, backtest, arbitrage scanner, grid, DCA, Telegram alerts,
+[`examples/`](https://github.com/byttrade-org/bytx/tree/main/examples): trading basics ([`00_trading_basics.py`](https://github.com/byttrade-org/bytx/blob/main/examples/00_trading_basics.py) — authentication, spot and futures, limit orders: place / amend / cancel, reducing a position), market data and order book, backtest, arbitrage scanner, grid, DCA, Telegram alerts,
 scalper skeleton, multi-account, a strategy with restart recovery. Trading
 examples run on demo by default. Prefer no code? The same bots and backtests run at [byttrade.com](https://byttrade.com).
 
@@ -1529,7 +1529,7 @@ circuit breaker). `errors.RateLimited.retry_after` — the pause from the `Retry
 ## Development
 
 ```bash
-git clone https://github.com/byttrade/bytx && cd bytx
+git clone https://github.com/byttrade-org/bytx && cd bytx
 python -m venv .venv && .venv/bin/pip install -e ".[dev,ws,yaml]"
 .venv/bin/ruff check src examples && .venv/bin/mypy
 ```
@@ -1538,8 +1538,8 @@ Live check of public functions (no keys, needs network): `python tools/live_publ
 
 ## License
 
-bytx is free to use under the [BYTtrade Source-Available License](https://github.com/byttrade/bytx/blob/main/LICENSE): install it and use it in
+bytx is free to use under the [BYTtrade Source-Available License](https://github.com/byttrade-org/bytx/blob/main/LICENSE): install it and use it in
 your own scripts, bots and applications, including commercially. Copying its code into other libraries,
 publishing modified versions and offering it as a hosted service are not permitted.
-Uses ccxt (MIT), see [`NOTICE`](https://github.com/byttrade/bytx/blob/main/NOTICE).
+Uses ccxt (MIT), see [`NOTICE`](https://github.com/byttrade-org/bytx/blob/main/NOTICE).
 Not financial advice; trading cryptocurrency carries a risk of loss.

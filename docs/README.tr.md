@@ -10,7 +10,7 @@ için araçlar sunar.
 > Tam dokümantasyon: [docs/GUIDE.md](GUIDE.md) (İngilizce)
 
 
-![bytx](https://raw.githubusercontent.com/byttrade/bytx/main/docs/media/one_api.gif)
+![bytx](https://raw.githubusercontent.com/byttrade-org/bytx/main/docs/media/one_api.gif)
 
 ## Kurulum
 

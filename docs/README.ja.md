@@ -9,7 +9,7 @@ Hyperliquid、KuCoin、Bitget、ベータ版として Gate、MEXC、HTX、BloFin
 > 完全なドキュメント: [docs/GUIDE.md](GUIDE.md)(英語)
 
 
-![bytx](https://raw.githubusercontent.com/byttrade/bytx/main/docs/media/one_api.gif)
+![bytx](https://raw.githubusercontent.com/byttrade-org/bytx/main/docs/media/one_api.gif)
 
 ## インストール
 

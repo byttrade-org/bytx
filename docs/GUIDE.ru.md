@@ -1508,7 +1508,7 @@ circuit breaker). `errors.RateLimited.retry_after` — пауза из заго�
 ## Разработка
 
 ```bash
-git clone https://github.com/byttrade/bytx && cd bytx
+git clone https://github.com/byttrade-org/bytx && cd bytx
 python -m venv .venv && .venv/bin/pip install -e ".[dev,ws,yaml]"
 .venv/bin/ruff check src examples && .venv/bin/mypy
 ```
