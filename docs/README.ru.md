@@ -72,6 +72,26 @@ await ex.open_position('BTC/USDT', 'long', risk_usdt=50, stop=58_000) # разм
 Больше в [`examples/`](https://github.com/byttrade-org/bytx/tree/main/examples): рыночные данные, бэктест, сканер
 арбитража, сетка, DCA, алерты в Telegram, скальпер, несколько аккаунтов, стратегия с восстановлением после рестарта.
 
+## Поддерживаемые биржи
+
+Один вызов `create_exchange('<name>')` и одни и те же методы на любой бирже.
+
+| Биржа | `create_exchange(...)` | Спот | Бессрочные фьючерсы | Статус |
+|---|---|:-:|:-:|---|
+| Binance | `'binance'` | ✓ | ✓ | стабильно |
+| Bybit | `'bybit'` | ✓ | ✓ | стабильно |
+| OKX | `'okx'` (перпы: `margin_mode=`) | ✓ | ✓ | стабильно |
+| Bitget | `'bitget'` (перпы: `margin_mode=`) | ✓ | ✓ | стабильно |
+| KuCoin | `'kucoin'` | ✓ | ✓ | стабильно |
+| BingX | `'bingx'` | ✓ | ✓ | стабильно |
+| Hyperliquid | `'hyperliquid'` | ✓ | ✓ | стабильно |
+| Gate | `'gate'` | ✓ | USDT-M | бета |
+| MEXC | `'mexc'` | ✓ | USDT-M | бета |
+| HTX | `'htx'` | ✓ | USDT-M | бета |
+| BloFin | `'blofin'` | ✓ | USDT-M | бета |
+
+Нужна другая биржа? [Оставьте запрос](https://github.com/byttrade-org/bytx/issues/new?template=exchange_request.yml).
+
 ## Почему bytx
 
 bytx построен поверх [ccxt](https://github.com/ccxt/ccxt) и превращает его в торговый SDK, с которым не нужно воевать.
@@ -135,6 +155,14 @@ async with bytx.create_exchange('okx', api_key=key, secret=secret, password=pass
 [Прокси](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.ru.md#прокси-и-несколько-аккаунтов) ·
 [Интеграции](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.ru.md#интеграции-tradingview-telegramdiscord-prometheus-opentelemetry) ·
 [Ошибки](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.ru.md#ошибки)
+
+## Участие и поддержка
+
+- Нашли баг или особенность биржи, которую bytx обрабатывает неправильно? [Создайте баг-репорт](https://github.com/byttrade-org/bytx/issues/new?template=bug_report.yml): название биржи, тип рынка и версия bytx помогают больше всего.
+- Нужна другая биржа или метод? [Оставьте запрос](https://github.com/byttrade-org/bytx/issues/new?template=exchange_request.yml).
+- Перед pull request прочитайте [CONTRIBUTING.md](https://github.com/byttrade-org/bytx/blob/main/CONTRIBUTING.md).
+
+Если bytx избавил вас от ручного пересчёта контрактов, ⭐ поможет другим разработчикам его найти.
 
 ## Лицензия
 
