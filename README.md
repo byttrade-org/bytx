@@ -75,6 +75,26 @@ await ex.open_position('BTC/USDT', 'long', risk_usdt=50, stop=58_000) # size fro
 More in [`examples/`](https://github.com/byttrade-org/bytx/tree/main/examples): market data, backtest, arbitrage
 scanner, grid, DCA, Telegram alerts, scalper, multi-account, strategy with restart recovery.
 
+## Supported exchanges
+
+One `create_exchange('<name>')` call, the same methods on every exchange.
+
+| Exchange | `create_exchange(...)` | Spot | Perpetual futures | Status |
+|---|---|:-:|:-:|---|
+| Binance | `'binance'` | ✓ | ✓ | stable |
+| Bybit | `'bybit'` | ✓ | ✓ | stable |
+| OKX | `'okx'` (perps: `margin_mode=`) | ✓ | ✓ | stable |
+| Bitget | `'bitget'` (perps: `margin_mode=`) | ✓ | ✓ | stable |
+| KuCoin | `'kucoin'` | ✓ | ✓ | stable |
+| BingX | `'bingx'` | ✓ | ✓ | stable |
+| Hyperliquid | `'hyperliquid'` | ✓ | ✓ | stable |
+| Gate | `'gate'` | ✓ | USDT-M | beta |
+| MEXC | `'mexc'` | ✓ | USDT-M | beta |
+| HTX | `'htx'` | ✓ | USDT-M | beta |
+| BloFin | `'blofin'` | ✓ | USDT-M | beta |
+
+Missing an exchange? [Open an exchange request](https://github.com/byttrade-org/bytx/issues/new?template=exchange_request.yml).
+
 ## Why bytx
 
 bytx is built on [ccxt](https://github.com/ccxt/ccxt) and turns it into a trading SDK you don't have to fight.
@@ -138,6 +158,14 @@ The full guide — every method, exchange specifics, errors, recovery after a re
 [Proxies](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.md#proxies-and-multiple-accounts) ·
 [Integrations](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.md#integrations-tradingview-telegramdiscord-prometheus-opentelemetry) ·
 [Errors](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.md#errors)
+
+## Contributing and support
+
+- Found a bug or an exchange quirk bytx gets wrong? [Open a bug report](https://github.com/byttrade-org/bytx/issues/new?template=bug_report.yml) — exchange name, market type and the bytx version help most.
+- Want another exchange or method? [Request it](https://github.com/byttrade-org/bytx/issues/new?template=exchange_request.yml).
+- Before a pull request, read [CONTRIBUTING.md](https://github.com/byttrade-org/bytx/blob/main/CONTRIBUTING.md).
+
+If bytx saves you from computing contract sizes by hand, a ⭐ helps other developers find it.
 
 ## License
 
