@@ -1,0 +1,19 @@
+name: Exchange or feature request
+description: Ask for a new exchange, market type or method
+labels: [enhancement]
+body:
+  - type: input
+    id: what
+    attributes:
+      label: Exchange or method
+      placeholder: "e.g. Deribit perpetuals, or set_tp_sl on spot"
+    validations:
+      required: true
+  - type: input
+    id: docs
+    attributes:
+      label: Link to the official API docs
+  - type: textarea
+    id: usecase
+    attributes:
+      label: What you want to build with it

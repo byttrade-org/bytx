@@ -1,0 +1,43 @@
+name: Bug report
+description: Something bytx does wrong on an exchange
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: bytx version
+      placeholder: "0.2.12"
+    validations:
+      required: true
+  - type: dropdown
+    id: exchange
+    attributes:
+      label: Exchange
+      options: [Binance, Bybit, OKX, Bitget, KuCoin, BingX, Hyperliquid, Gate, MEXC, HTX, BloFin, Other]
+    validations:
+      required: true
+  - type: dropdown
+    id: market
+    attributes:
+      label: Market
+      options: [Spot, Perpetual futures]
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Account mode
+      options: [demo / testnet, paper, live]
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal code that reproduces it
+      description: Remove API keys and secrets.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: traceback
+    attributes:
+      label: Expected vs actual, full traceback
+      render: text
