@@ -803,24 +803,17 @@ async def _set_hyperliquid(ctx: _Ctx, take_profit: Optional[float],
     if ctx.trigger_by != 'mark':
         raise NotSupported('hyperliquid: TP/SL triggers work only on the mark price',
                            exchange=ctx.ex.name)
-    # main order price, otherwise the WS cache or a single l2Book (not tickers of all markets)
-    ref = ctx.ref_price
-    if not ref:
-        try:
-            ref = await ctx.ex._reference_price(ctx.symbol, None)
-        except InvalidOrder:
-            raise InvalidOrder(f'no {ctx.symbol} price to compute slippage',
-                               exchange=ctx.ex.name) from None
     result = ctx.placed
     for kind, key, trigger in (('stop_loss', 'stopLossPrice', stop_loss),
                                ('take_profit', 'takeProfitPrice', take_profit)):
         if trigger is None:
             continue
-        # cloid is unique per order — TP and SL each have their own
+        # cloid is unique per order — TP and SL each have their own;
+        # ccxt computes Hyperliquid's post-trigger limit bound p from `price` (must be trigger, not current ref)
         params = {key: trigger, 'reduceOnly': True, **ctx.cid_params(ctx.client_id(kind))}
         await ctx.pre_submit(kind, params.get('clientOrderId'), trigger, params)
         raw = await ctx.ex._call(ctx.c.create_order, ctx.symbol, 'market', ctx.close_side,
-                                 ctx.contracts, ref, params)
+                                 ctx.contracts, trigger, params)
         result.append(_from_ccxt(ctx, raw, kind, trigger, 'market'))
     return result
 
