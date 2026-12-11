@@ -19,6 +19,11 @@ OCO = ('emulated', 'https://developers.binance.com/docs/derivatives/usds-margine
 # True / False / None — unknown. False: after close_position or one leg firing the other stays (cancel it).
 CANCEL_ON_FLAT = (False, OCO[1], True,
                   'demo 2026-11-18: after close_position and after TP fired the other legs stay open')
+# The same orders with ``closePosition=true`` (set_tp_sl(whole=True)): the exchange moves them to EXPIRED ~5 ms after
+# the side goes flat — by its own TP, a market close, partial closes down to zero (demo 2026-12-10 XRP, hedge; not in
+# the docs). Orders with quantity next to them stay (CANCEL_ON_FLAT).
+CANCEL_ON_FLAT_WHOLE = (True, OCO[1], True,
+                        'demo 2026-12-10: closePosition orders of the side EXPIRED ~5 ms after the position is flat')
 
 # SL attached to the entry order (open_position): New Order (POST /fapi/v1/order) has no
 # TP/SL fields — TP/SL are placed via New Algo Order. The SDK places the SL right after entry (with rollback).

@@ -221,8 +221,9 @@ def ticker(t: dict, market: Optional[Market] = None) -> Ticker:
 
 
 # Exchanges where derivatives candle volume comes in contracts (ccxt does not convert):
-# KuCoin Futures kline[5] — lots. For OKX ccxt takes the base (volCcy), Bybit/Binance — base.
-_CANDLE_VOLUME_IN_CONTRACTS = frozenset({'kucoinfutures'})
+# KuCoin Futures kline[5] — lots; Gate futures `v` — contracts; MEXC contract `vol` — contracts (REST and WS `q`).
+# For OKX ccxt takes the base (volCcy), Bybit/Binance — base. Spot is not converted: _cs = 1.
+_CANDLE_VOLUME_IN_CONTRACTS = frozenset({'kucoinfutures', 'gate', 'gateio', 'mexc'})
 
 
 def candle(c: list, exchange_id: str, market: Optional[Market]) -> Candle:

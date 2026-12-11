@@ -96,8 +96,11 @@ _locks: dict[tuple, asyncio.Lock] = {}
 def cache_key(exchange: Any) -> tuple:
     options = exchange.options if isinstance(getattr(exchange, 'options', None), dict) else {}
     testnet = bool(options.get('sandboxMode')) or bool(getattr(exchange, 'isSandboxModeEnabled', False))
-    demo = bool(options.get('enableDemoTrading'))
+    # Bitget demo is the live host with the paptrading header, sandboxMode is off (exchanges/bitget/ccxt_fixes._fix_demo)
+    demo = bool(options.get('enableDemoTrading')) or bool(getattr(exchange, '_bytx_bitget_demo', False))
     # Binance: Demo Mode and testnet are both sandboxMode, but with different markets and filters
+    env = options.get('bytxDemoEnv')
+    # the set of loaded market types (a swap client loads only its own): different sets — different copies
     env = options.get('bytxDemoEnv')
     # the set of loaded market types (a swap client loads only its own): different sets — different copies
     types = options.get('fetchMarkets')

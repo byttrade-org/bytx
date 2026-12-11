@@ -15,10 +15,12 @@ Models — the official SDK https://github.com/gate/gateapi-python (v4.106.184, 
   iterate ``trail/list``; stop — ``trail/stop`` {id}.
 
 Broker tag — the ``X-Gate-Channel-Id`` header on all REST requests of the instance (net/_sig). Gate in the SDK is
-single mode only (``_ONE_WAY_ONLY``), so ``position_mode`` / dual fields are not sent.
+single mode for stop entry and trailing: dual fields (auto_size) are not sent here; position TP/SL in dual mode —
+protection._set_gate.
 """
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING, Any, Optional
 
 from bytx import convert
@@ -43,6 +45,7 @@ TRAIL_PRICE_TYPES = {'last': 1, 'index': 2, 'mark': 3}   # CreateTrailOrder.pric
 _TRAIL_BY = {v: k for k, v in TRAIL_PRICE_TYPES.items()}
 _PRICE_BY = {v: k for k, v in PRICE_TYPES.items()}
 _TRAIL = '{settle}/autoorder/v1/trail/'
+_HISTORY_S = 365 * 86400   # trail/list history window: testnet 2026-12-09 accepted 365 days
 
 
 def _settle(ex: 'Exchange', s: Optional[str]) -> str:
@@ -60,7 +63,9 @@ def _ms(value: Any) -> Optional[int]:
     t = convert._f(value)
     if not t:
         return None
-    return int(t * 1000) if t < 1e12 else int(t)   # price_orders — seconds; trail — format not described
+    if t >= 1e14:   # trail *_precise: docs say «seconds.microseconds», testnet 2026-12-09 — integer µs, no dot
+        return int(t // 1000)
+    return int(t * 1000) if t < 1e12 else int(t)   # price_orders, trail created_at — seconds
 
 
 def _envelope(resp: Any, ex: 'Exchange', what: str) -> Any:
@@ -198,6 +203,9 @@ async def _trails(ex: 'Exchange', s: Optional[str], finished: bool, pages: int =
     for page in range(1, pages + 1):
         params: dict = {'settle': _settle(ex, s), 'is_finished': 'true' if finished else 'false', 'page_num': page,
                         'page_size': 100}
+        if finished:   # testnet 2026-12-09: history without start_at and end_at (seconds) — code -1 «Invalid request»
+            now = int(time.time())
+            params.update(start_at=now - _HISTORY_S, end_at=now + 60)
         if s:
             params['contract'] = ex._ex.market(s)['id']
         data = _envelope(await ex._call(ex._ex.request, _TRAIL + 'list', ['private', 'futures'], 'GET', params),

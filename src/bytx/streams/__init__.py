@@ -51,7 +51,7 @@ from bytx.streams.supervisor import (
 )
 from bytx.types import Order, OrderBook, Ticker
 
-KINDS = ('order_book', 'ticker', 'best_bid_ask', 'trades', 'candles',
+KINDS = ('order_book', 'ticker', 'best_bid_ask', 'trades', 'candles', 'liquidations',
          'orders', 'trigger_orders', 'fills', 'positions', 'balance')
 _PRIVATE = frozenset(_private.BUILDERS)
 _TICKER_KINDS = frozenset({'ticker', 'best_bid_ask'})
@@ -301,14 +301,26 @@ class Streams:
     # ─── public streams ───────────────────────────────────────────────────
 
     def order_book(self, symbol: str, depth: Optional[int] = DEFAULT_BOOK_DEPTH, *, limit: Optional[int] = None,
-                   params: Optional[dict] = None) -> Subscription:
+                   params: Optional[dict] = None, partial: Optional[int] = None,
+                   auto_partial: bool = True) -> Subscription:
         """Order book. ``depth`` — how many levels per side to deliver (sliced locally before conversion
         to SDK objects); default :data:`DEFAULT_BOOK_DEPTH` (50), the whole local book —
         only with an explicit ``depth=None`` (expensive: the whole book is converted on every message,
         for all subscribers of the symbol). ``limit`` — exchange subscription depth (ccxt
         ``watch_order_book(limit)``, values differ per exchange). The same default applies to
-        ``subscribe('order_book', …)`` without ``depth``."""
-        return Subscription(self, 'order_book', symbol, depth=depth, limit=limit, params=params)
+        ``subscribe('order_book', …)`` without ``depth``.
+
+        ``partial`` (5/10/20) — partial book: a snapshot of N levels instead of diffs, many times less traffic
+        (Binance — ``depth{N}@100ms``; OKX 5, Bitget 5/15). ``auto_partial`` (Binance, on by default): diffs lagging
+        > 3 s for longer than 10 s switch to a 20-level snapshot; back — a probe no earlier than in 5 min (after a
+        failed probe the delay doubles, up to 1 h). The switch is an ``on_state`` event (``state='mode'``), mode and
+        reason — ``stats()['streams'][…]['mode'|'mode_reason']``."""
+        opts: dict = {'limit': limit, 'params': params}
+        if partial is not None:
+            opts['partial'] = partial
+        if not auto_partial:
+            opts['auto_partial'] = False
+        return Subscription(self, 'order_book', symbol, depth=depth, **opts)
 
     def ticker(self, symbol: str, *, params: Optional[dict] = None) -> Subscription:
         return Subscription(self, 'ticker', symbol, params=params)
@@ -319,6 +331,12 @@ class Streams:
 
     def trades(self, symbol: str, *, maxlen: Optional[int] = None, params: Optional[dict] = None) -> Subscription:
         return Subscription(self, 'trades', symbol, maxlen=maxlen, params=params)
+
+    def liquidations(self, symbol: str, *, maxlen: Optional[int] = None) -> Subscription:
+        """Liquidations (:class:`~bytx.types.Liquidation`, ``side`` is the side of the liquidated position).
+        Binance, Bybit, OKX, Bitget, Gate (linear perps); ``sampled=True``: the exchange sends a sample (Binance, OKX,
+        Bitget). One connection per exchange for all symbols (Bybit — a per-symbol subscription on the same connection)."""
+        return Subscription(self, 'liquidations', symbol, maxlen=maxlen)
 
     def candles(self, symbol: str, timeframe: str = '1m', *, maxlen: Optional[int] = None,
                 params: Optional[dict] = None) -> Subscription:
@@ -379,7 +397,8 @@ class Streams:
         """Latest order book from WS without waiting.
 
         None — no stream, no data yet, the stream is stopped or reconnecting,
-        or the book is older than the silence watchdog threshold (``StreamConfig.stale_after``).
+        or the book is older than the silence watchdog threshold (``StreamConfig.stale_after``): by the time of the
+        last message or by the delivery delay (exchange time vs the exchange clock, ``stats.latency_ms.last``).
         """
         s = self._resolve(symbol)
         return self._cache.books.get(s) if self._fresh(('order_book',), s) else None
@@ -432,7 +451,12 @@ class Streams:
             if not feed.running or st.state != 'connected' or st.last_message_at is None:
                 continue
             limit = self.config.stale_for(feed.spec.kind)
-            if limit is None or now - st.last_message_at <= limit:
+            if limit is None:
+                return True
+            # not only silence: messages may arrive with a growing delivery delay (Binance WS 2026-12-03 —
+            # 0.2–1 msg/s instead of 10, lag up to 20 s) — such a book is not fresh either
+            lag = st.latency_last_ms
+            if now - st.last_message_at <= limit and (lag is None or lag <= limit * 1000):
                 return True
         return False
 
@@ -481,7 +505,8 @@ class Streams:
         assert symbol is not None  # public streams require a symbol (Subscription)
         if kind == 'order_book':
             return _public.order_book(self, symbol, market, limit=opts.get('limit'), depth=opts.get('depth'),
-                                     params=opts.get('params'))
+                                     params=opts.get('params'), partial=opts.get('partial'),
+                                     auto_partial=opts.get('auto_partial', True))
         if kind == 'candles':
             return _public.candles(self, symbol, market, timeframe=opts.get('timeframe') or '1m',
                                    params=opts.get('params'))

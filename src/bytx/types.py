@@ -287,6 +287,9 @@ class Order:
     remaining_contracts: Optional[float] = None
     # spot market: the placement response has no fill (filled/average/fee) and the order could not be read
     partial_info: bool = False
+    # the exchange WS event has no fee amount (KuCoin, Hyperliquid orderUpdates): fee None means «not in WS», not
+    # zero; the fee — from the order's trades, my_trades(symbol, order_id=…)
+    fee_unknown: bool = False
 
     @property
     def is_open(self) -> bool:
@@ -322,6 +325,8 @@ class Fill:
     raw: dict = field(repr=False, default_factory=dict)
     contracts: Optional[float] = None  # size in exchange units
     position_side: Optional[PositionSide] = None
+    # the exchange WS event has no fee amount (KuCoin): fee None means «not in WS», not zero; the fee — REST my_trades
+    fee_unknown: bool = False
 
 
 @dataclass(slots=True)
@@ -349,6 +354,37 @@ class OpenInterest:
     size: Optional[float]
     value: Optional[float]
     timestamp: Optional[int]
+    raw: dict = field(repr=False, default_factory=dict)
+
+
+@dataclass(slots=True)
+class LongShort:
+    """Long/short ratio by accounts (shares are percent 0..100)."""
+
+    symbol: str
+    long_pct: Optional[float]
+    short_pct: Optional[float]
+    ratio: Optional[float]          # long / short
+    period: str
+    kind: str                       # 'accounts'
+    timestamp: Optional[int]
+    raw: dict = field(repr=False, default_factory=dict)
+
+
+@dataclass(slots=True)
+class Liquidation:
+    """Liquidation from the public stream. ``side`` is the side of the liquidated position, not of the order.
+
+    ``sampled=True``: the exchange sends a sample (Binance: the largest per 1 s per symbol), the window sum is understated.
+    """
+
+    symbol: str
+    side: PositionSide
+    price: float
+    size: float                     # base coin
+    value: float                    # quote (USDT)
+    timestamp: Optional[int]
+    sampled: bool
     raw: dict = field(repr=False, default_factory=dict)
 
 
@@ -463,6 +499,6 @@ class FlattenReport:
 __all__ = [
     'Side', 'PositionSide', 'OrderStatus', 'MarketType', 'MarginMode', 'Level',
     'Market', 'Ticker', 'OrderBook', 'Trade', 'Candle', 'BalanceItem', 'Balance', 'Position',
-    'Order', 'Fill', 'FundingRate', 'FundingPayment', 'OpenInterest', 'TradingFee', 'Transfer', 'LeverageTier',
+    'Order', 'Fill', 'FundingRate', 'FundingPayment', 'OpenInterest', 'LongShort', 'Liquidation', 'TradingFee', 'Transfer', 'LeverageTier',
     'CancelStatus', 'CancelResult', 'CancelReport', 'FlattenReport',
 ]

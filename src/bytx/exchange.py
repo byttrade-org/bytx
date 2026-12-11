@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable, Iterable, Iterator, 
 
 import ccxt
 
-from bytx import batch_cancel as _batch_cancel, convert, sizing
+from bytx import batch_cancel as _batch_cancel, convert, native, sizing
 from bytx.net._sig.opts import BrokerConfig
 from bytx.exchanges.binance.ccxt_fixes import algo_as_order as binance_algo_as_order
 from bytx.exchanges.gate.leverage import leverage_params as gate_leverage_params
@@ -53,6 +53,7 @@ from bytx.errors import (
     from_ccxt,
 )
 from bytx.markets import ensure_markets, to_market
+from bytx.outcome import _codes as error_codes  # exchange codes of an error (empty — no code)
 from bytx.outcome import classify as classify_outcome, order_not_open, position_error, refine as refine_error
 from bytx.net import MetricsSnapshot, NetLayer, deadline as net_deadline, deadline_left
 from bytx.net.timesync import SHARED_MAX_AGE_SEC
@@ -82,6 +83,7 @@ from bytx.types import (
     Fill,
     FundingPayment,
     FundingRate,
+    LongShort,
     MarginMode,
     Market,
     OpenInterest,
@@ -130,8 +132,11 @@ _MODE_IN_ORDER = frozenset({'okx', 'kucoinfutures', 'bitget', 'mexc', 'htx', 'bl
 _MODE_PER_SYMBOL = frozenset({'bingx'})
 _LEVERAGE_IN_ORDER = frozenset({'kucoinfutures', 'mexc', 'htx'})
 # Exchanges with a single position mode (one-way) where hedge is impossible.
-# Gate dual mode (close via auto_size / dual_side) is not yet supported by the SDK: one-way only.
+# Gate: the SDK does not switch the position mode (set_position_mode is one-way only), but is_hedge_mode reads it
+# from the account (GET /futures/{settle}/accounts position_mode): TP/SL in dual mode follow dual rules (auto_size)
 _ONE_WAY_ONLY = {'hyperliquid', 'kucoinfutures', 'gate'}
+# The mode is read from the exchange even though set_position_mode is not supported
+_MODE_READ = frozenset({'gate'})
 # The SDK trades one-way only, but the exchange has hedge (KuCoin Futures since 2025.09): the account mode is read
 # from the exchange before the first order; hedge raises ConfigError (only the user can switch the mode)
 _ONE_WAY_CHECKED = {'kucoinfutures'}
@@ -218,9 +223,14 @@ class Exchange:
                  client_id_prefix: Optional[str] = None, client_id_strict: bool = False,
                  pre_submit: Optional[Callable[[dict], Any]] = None,
                  journal: Optional['PositionJournal'] = None,
-                 intents: Optional['IntentStore'] = None) -> None:
+                 intents: Optional['IntentStore'] = None, engine: Optional[str] = None) -> None:
         self._ex = ccxt_exchange
         self.name = name
+        # native engine: engine mode and the exchange's native connector (None: everything via ccxt)
+        # not `engine`: algos (current_book) and paper use that name to tell the paper account engine
+        self.engine_mode = native.engine_mode(name, engine)
+        self._native = native.load(name, ccxt_exchange, self.engine_mode)
+        self._native_priv = native.load_private(name, ccxt_exchange, self.engine_mode, market_type)
         # bot tag at the start of every generated client_id
         self.client_id_prefix = check_client_id_prefix(ccxt_exchange.id, client_id_prefix, market_type)
         # a client_id that does not fit in 36 with the Binance broker prefix raises
@@ -255,7 +265,10 @@ class Exchange:
             ccxt_exchange.bytx_margin = lambda: (self.margin_mode, self._margin_modes)
         # None: position mode is fetched from the exchange when first needed
         self._hedge: Optional[bool] = (
-            None if ccxt_exchange.id in _ONE_WAY_CHECKED else False if ccxt_exchange.id in _ONE_WAY_ONLY else hedge)
+            None if ccxt_exchange.id in _ONE_WAY_CHECKED | _MODE_READ
+            else False if ccxt_exchange.id in _ONE_WAY_ONLY else hedge)
+        # Gate: an explicit hedge= is an expectation, checked against the account mode when read (mismatch: ConfigError)
+        self._hedge_expected: Optional[bool] = hedge if ccxt_exchange.id in _MODE_READ else None
         # Bybit: position mode is per symbol (symbol > coin > default), cached per symbol; '' means no symbol
         self._hedge_by_symbol: dict[str, bool] = {}
         # BloFin: Multi-Position on the account (seen in connect) — every order is refused
@@ -468,14 +481,35 @@ class Exchange:
 
     # ─── market data ────────────────────────────────────────────────────────
 
+    def _nat(self, op: str, symbol: Optional[str] = None) -> Any:
+        """Native connector if it handles the operation for this market; otherwise None (the ccxt path)."""
+        n = self._native
+        if n is None:
+            return None
+        market = self._ex.markets.get(symbol) if symbol else None
+        return n if n.takes(op, self.market_type == 'spot', market) else None
+
+    def _m(self, name: str, symbol: Optional[str] = None) -> Callable[..., Awaitable[Any]]:
+        """Method with the ccxt signature: native if it handles the operation for the symbol market, otherwise ccxt."""
+        n = self._native_priv
+        if n is not None and n.takes(name) and (symbol is None or (self._ex.markets.get(symbol) or {}).get('linear')):
+            return getattr(n, name)
+        return getattr(self._ex, name)
+
     async def ticker(self, symbol: str) -> Ticker:
         await self.connect()
         s = self.symbol(symbol)
+        if n := self._nat('ticker', s):
+            return await self._call(n.ticker, s, self._ex.market(s)['id'], self.market_type == 'spot')
         return convert.ticker(await self._call(self._ex.fetch_ticker, s), self._market_or_none(s))
 
     async def tickers(self, symbols: Optional[Iterable[str]] = None) -> dict[str, Ticker]:
         await self.connect()
         syms = [self.symbol(s) for s in symbols] if symbols else None
+        if (n := self._nat('tickers')) and all(n.takes('tickers', self.market_type == 'spot', self._ex.markets[s])
+                                               for s in syms or ()):
+            return await self._call(n.tickers, {self._ex.markets[s]['id']: s for s in syms} if syms else None,
+                                    self.market_type == 'spot')
         raw = await self._call(self._ex.fetch_tickers, syms)
         return {s: convert.ticker(t, self._market_or_none(s))
                 for s, t in raw.items() if syms or self._fits(self._ex.markets.get(s, {}))}
@@ -483,6 +517,10 @@ class Exchange:
     async def order_book(self, symbol: str, depth: Optional[int] = None) -> OrderBook:
         await self.connect()
         s = self.symbol(symbol)
+        if n := self._nat('order_book', s):
+            m = self._ex.market(s)
+            return await self._call(n.order_book, s, m['id'], self.market_type == 'spot', depth,
+                                    float(m.get('contractSize') or 1))
         raw = await self._call(self._ex.fetch_order_book, s, depth)
         return convert.order_book(raw, to_market(self._ex.market(s), self._ex.id))
 
@@ -505,6 +543,9 @@ class Exchange:
         """
         await self.connect()
         s = self.symbol(symbol)
+        if n := self._nat('candles', s):
+            return await self._call(n.candles, self._ex.market(s)['id'], self.market_type == 'spot', timeframe,
+                                    since, limit, until)
         params: dict = {}
         if until is not None:
             if self._ex.id in _OHLCV_NO_UNTIL:
@@ -537,6 +578,8 @@ class Exchange:
     async def funding_rate(self, symbol: str) -> FundingRate:
         await self.connect()
         s = self.symbol(symbol)
+        if n := self._nat('funding_rate', s):
+            return await self._call(n.funding_rate, s, self._ex.market(s)['id'])
         if not self._ex.has.get('fetchFundingRate') and self._ex.has.get('fetchFundingRates'):
             rates = await self.funding_rates([s])  # Hyperliquid: only the batch metaAndAssetCtxs
             if s not in rates:
@@ -548,6 +591,9 @@ class Exchange:
     async def funding_rates(self, symbols: Optional[Iterable[str]] = None) -> dict[str, FundingRate]:
         await self.connect()
         syms = [self.symbol(s) for s in symbols] if symbols else None
+        if (n := self._nat('funding_rates')) and all(n.takes('funding_rates', False, self._ex.markets[s])
+                                                     for s in syms or ()):
+            return await self._call(n.funding_rates, {self._ex.markets[s]['id']: s for s in syms} if syms else None)
         if self._ex.has.get('fetchFundingRates'):
             raw = await self._call(self._ex.fetch_funding_rates, syms)
             return {s: convert.funding_rate(r) for s, r in raw.items()}
@@ -570,6 +616,41 @@ class Exchange:
         raw = await self._call(self._ex.fetch_open_interest, s)
         return convert.open_interest(raw, to_market(self._ex.market(s), self._ex.id))
 
+    def _deriv_market(self, symbol: str) -> tuple[str, dict]:
+        from bytx.native import deriv
+        if self._ex.id not in deriv.VENUES:
+            raise NotSupported('derivatives statistics: binance, bybit, okx, bitget, gate', exchange=self.name)
+        s = self.symbol(symbol)
+        m = self._ex.market(s)
+        if not (m.get('swap') and m.get('linear')):
+            raise NotSupported(f'{s}: linear perpetuals (USDT) only', exchange=self.name)
+        return s, m
+
+    async def open_interest_history(self, symbol: str, timeframe: str = '5m', *, since: Optional[int] = None,
+                                    limit: Optional[int] = None) -> list[OpenInterest]:
+        """Open interest history in ascending time: ``size`` — coin, ``value`` — USDT (None on Bybit).
+
+        Periods: 5m, 15m, 30m, 1h, 4h, 1d (some exchanges also 2h, 6h, 12h). Depth differs: Binance — 30 days,
+        Bitget — the last 30 points. Binance, Bybit, OKX, Bitget, Gate; others raise NotSupported.
+        """
+        from bytx.native import deriv
+        await self.connect()
+        s, m = self._deriv_market(symbol)
+        return await self._call(deriv.open_interest_history, self._ex, self._ex.id, s, m['id'],
+                                m.get('contractSize') or 1.0, timeframe, since, limit)
+
+    async def long_short_ratio(self, symbol: str, period: str = '5m', kind: str = 'accounts') -> LongShort:
+        """Latest long/short ratio by accounts: ``long_pct``/``short_pct`` (0..100), ``ratio``.
+
+        OKX returns only the ratio — the shares are derived from it (``raw['derived']``). Binance, Bybit, OKX, Bitget, Gate.
+        """
+        from bytx.native import deriv
+        if kind != 'accounts':
+            raise NotSupported(f'long/short kind={kind!r}; available: accounts', exchange=self.name)
+        await self.connect()
+        s, m = self._deriv_market(symbol)
+        return await self._call(deriv.long_short_ratio, self._ex, self._ex.id, s, m['id'], period)
+
     async def server_time(self) -> int:
         self._require('fetchTime')
         return int(await self._call(self._ex.fetch_time))
@@ -578,7 +659,7 @@ class Exchange:
 
     async def balance(self) -> Balance:
         await self.connect()
-        return convert.balance(await self._call(self._ex.fetch_balance))
+        return convert.balance(await self._call(self._m('fetch_balance')))
 
     async def leverage_tiers(self, symbol: str) -> list[LeverageTier]:
         """Symbol risk tiers: leverage and maintenance margin rate by bracket.
@@ -640,7 +721,7 @@ class Exchange:
         currency = (m.settle if m.is_contract and m.settle else m.quote).upper()
         # KuCoin: docs parameter currency (currency id); ccxt's 'code' would go into the request as an extra field
         params = {'currency': m.raw.get('settleId') or currency} if self._ex.id == 'kucoinfutures' else {}
-        bal = convert.balance(await self._call(self._ex.fetch_balance, params))
+        bal = convert.balance(await self._call(self._m('fetch_balance'), params))
         if currency not in bal and self._ex.id == 'bingx' and self.demo and 'VST' in bal:
             currency = 'VST'   # VST (BingX demo): virtual settle currency of USDT perps is "VST"
         if currency not in bal:
@@ -662,7 +743,7 @@ class Exchange:
         if self._ex.id == 'bybit' and not syms:
             raw = await self._bybit_account_positions()
         else:
-            raw = await self._call(self._ex.fetch_positions, syms)
+            raw = await self._call(self._m('fetch_positions'), syms)
         result = []
         for p in raw:
             pos = convert.position(p, self._market_or_none(p.get('symbol')), include_zero=include_zero)
@@ -711,7 +792,7 @@ class Exchange:
             return [self._order(o) for o in raw]
         if self._ex.id == 'kucoinfutures':
             return await self._kucoin_open_orders(s)
-        raw = await self._call(self._ex.fetch_open_orders, s)
+        raw = await self._call(self._m('fetch_open_orders', s), s)
         return [self._order(o) for o in raw]
 
     async def _bybit_account_open_orders(self) -> list[Order]:
@@ -747,11 +828,30 @@ class Exchange:
         return [self._order(self._ex.parse_order(r, market)) for r in rows]
 
     async def closed_orders(self, symbol: Optional[str] = None, *, since: Optional[int] = None,
-                            limit: Optional[int] = None) -> list[Order]:
+                            limit: Optional[int] = None, canceled: bool = False) -> list[Order]:
+        """Finished orders. canceled=True adds cancelled ones: ccxt fetch_closed_orders returns only filled orders
+        on several exchanges (Binance, Bybit, Gate, KuCoin), cancelled and expired come from a separate method."""
         await self.connect()
         s = self.symbol(symbol) if symbol else None
-        raw = await self._call(self._ex.fetch_closed_orders, s, since, limit)
-        return [self._order(o) for o in raw]
+        if not canceled:
+            raw = await self._call(self._ex.fetch_closed_orders, s, since, limit)
+            return [self._order(o) for o in raw]
+        has = self._ex.has
+        if has.get('fetchOrders') is True:  # native: every final status, expired too (Binance IOC/GTX)
+            raw = [o for o in await self._call(self._ex.fetch_orders, s, since, limit) if o.get('status') != 'open']
+        elif has.get('fetchCanceledAndClosedOrders'):
+            raw = await self._call(self._ex.fetch_canceled_and_closed_orders, s, since, limit)
+        elif has.get('fetchCanceledOrders'):
+            raw = (await self._call(self._ex.fetch_closed_orders, s, since, limit)
+                   + await self._call(self._ex.fetch_canceled_orders, s, since, limit))
+        else:
+            raw = await self._call(self._ex.fetch_closed_orders, s, since, limit)
+        seen, rows = set(), []
+        for o in sorted(raw, key=lambda o: o.get('timestamp') or 0):
+            if o.get('id') not in seen:
+                seen.add(o.get('id'))
+                rows.append(o)
+        return [self._order(o) for o in (rows[-limit:] if limit else rows)]
 
     async def order(self, symbol: str, order_id: Optional[str] = None, *,
                     client_id: Optional[str] = None) -> Order:
@@ -767,7 +867,7 @@ class Exchange:
             return await order_by_id(self, s, str(order_id))   # finished orders are removed from order_info
         if order_id:
             try:
-                found = self._found(await self._call(self._ex.fetch_order, order_id, s, self._fetch_order_params()))
+                found = self._found(await self._call(self._m('fetch_order', s), order_id, s, self._fetch_order_params()))
                 return await self._hl_with_average(s, found) if self._ex.id == 'hyperliquid' else found
             except OrderNotFound:
                 if self._ex.id == 'gate':
@@ -913,7 +1013,7 @@ class Exchange:
         params = {'clientOrderId': client_id, **self._fetch_order_params()}
         lookup_error: Optional[BytxError] = None
         try:
-            return self._order(await self._call(self._ex.fetch_order, None, s, params))
+            return self._order(await self._call(self._m('fetch_order', s), None, s, params))
         except OrderNotFound:
             # Gate: by text ("user custom ID") a finished order is found only for 60 s; after that, via the list
             if self._ex.id != 'gate':
@@ -948,7 +1048,7 @@ class Exchange:
             if self._ex.options.get('hf') is None:
                 raise ExchangeError('kucoin spot: the account mode (hf/classic) is unknown', exchange=self.name)
         try:
-            raw = await self._call(self._ex.fetch_order, None, s, {'clientOrderId': client_id})
+            raw = await self._call(self._m('fetch_order', s), None, s, {'clientOrderId': client_id})
             if raw.get('id'):
                 return self._order(raw)
         except OrderNotFound:
@@ -1000,7 +1100,7 @@ class Exchange:
         if raw is None and until is not None:
             raw = await self._my_trades_window(s, since, until, params)    # type: ignore[arg-type]
         if raw is None:
-            raw = await self._call(self._ex.fetch_my_trades, s, since, limit, params)
+            raw = await self._call(self._m('fetch_my_trades', s), s, since, limit, params)
         if until is not None:
             raw = [t for t in raw or () if (t.get('timestamp') or 0) <= until]
         fills = [convert.fill(t, self._market_or_none(t.get('symbol')), self._ex.id) for t in raw or ()]
@@ -1031,7 +1131,7 @@ class Exchange:
             # bounds with a margin (strict on some exchanges, not on others; Gate — seconds, ccxt drops ms), extra rows
             # are filtered out
             end_param = b + (1000 if self._ex.id == 'gate' else 1)
-            got = await self._call(self._ex.fetch_my_trades, s, a - 1, page, {**params, 'until': end_param})
+            got = await self._call(self._m('fetch_my_trades', s), s, a - 1, page, {**params, 'until': end_param})
             if len(got) >= page:
                 if a >= b:
                     raise ExchangeError(f'my_trades {s}: at least {page} trades within {a} ms — the window was not '
@@ -1237,6 +1337,17 @@ class Exchange:
         """
         if self._ex.id in _ONE_WAY_CHECKED:
             return await self._one_way_checked(refresh=refresh)
+        if self._ex.id == 'gate' and self.market_type == 'swap':
+            if self._hedge is None or refresh:
+                from bytx.exchanges.gate.tp_sl import position_mode as gate_position_mode
+                await self.connect()
+                hedge = await gate_position_mode(self) == 'dual'
+                if self._hedge_expected is not None and self._hedge_expected != hedge:
+                    raise ConfigError(f'Gate account position mode is {"dual" if hedge else "single"}, but '
+                                      f'hedge={self._hedge_expected} is set: switch the mode on the Gate website or drop hedge=',
+                                      exchange=self.name, details={'hedge': self._hedge_expected, 'account': hedge})
+                self._hedge = hedge
+            return self._hedge
         if self._ex.id in _ONE_WAY_ONLY:
             return False
         if self._hedge is not None and not refresh:
@@ -1557,6 +1668,16 @@ class Exchange:
 
     async def set_position_mode(self, hedge: bool, symbol: Optional[str] = None) -> None:
         """hedge=True: two positions (long and short) per symbol; False: one-way."""
+        if self._ex.id in _MODE_READ and self.market_type == 'swap':
+            # Gate: the SDK does not switch the mode; checked against the account, a mismatch raises ConfigError
+            self._hedge_expected = None
+            actual = await self.is_hedge_mode(refresh=True)
+            if actual != hedge:
+                raise ConfigError(f'Gate account position mode is {"dual" if actual else "single"}, requested '
+                                  f'{"dual" if hedge else "single"}: the SDK does not switch the Gate mode — '
+                                  f'change it on the Gate website (with no open positions and orders)',
+                                  exchange=self.name, details={'hedge': hedge, 'account': actual})
+            return
         if self._ex.id in _ONE_WAY_ONLY:
             if hedge:
                 raise NotSupported('the exchange supports one-way only', exchange=self.name)
@@ -1658,7 +1779,9 @@ class Exchange:
         ``post_only``: maker only; ``time_in_force``: 'GTC' / 'IOC' / 'FOK';
         ``take_profit`` / ``stop_loss``: trigger prices attached to the order (where
         the exchange supports it). ``client_id`` is generated if not set and
-        lets you find the order after a timeout (:meth:`order`).
+        lets you find the order after a timeout (:meth:`order`). Exception: a market reduce-only for the whole
+        position below the minimum size (BingX, HTX, Bitget) goes as a close-whole-position request without client_id:
+        a passed ``client_id`` is not used, an unclear outcome is reconciled by the position (see :meth:`close_position`).
 
         Rounding to exchange steps: size (``size`` / ``notional`` / ``contracts``) always
         down (below one step raises :class:`OrderTooSmall`); limit price toward the passive
@@ -2044,7 +2167,7 @@ class Exchange:
              if price is not None else None)
         with self._journal_op(s, [order_id, cids[1] if cids else None]):
             try:
-                raw = await self._call(self._ex.edit_order, order_id, s, type, side, amount, p, params, safe=False)
+                raw = await self._call(self._m('edit_order', s), order_id, s, type, side, amount, p, params, safe=False)
             except BytxError as e:
                 kind = classify_outcome(self._ex.id, e, has_client_id=True)
                 if kind == 'rejected':
@@ -2143,7 +2266,7 @@ class Exchange:
             self._binance_algo_ids.discard(oid)
         elif oid:
             try:
-                raw = await self._call(self._ex.cancel_order, oid, s)
+                raw = await self._call(self._m('cancel_order', s), oid, s)
             except BytxError as e:
                 if not order_not_open(self._ex.id, e):
                     raise
@@ -2157,7 +2280,7 @@ class Exchange:
                 return await self._cancel_one(s, oid, None, strict=strict)  # now the Algo API branch
         elif client_id:
             try:
-                raw = await self._call(self._ex.cancel_order, None, s, cancel_client_id_params(self._ex, client_id))
+                raw = await self._call(self._m('cancel_order', s), None, s, cancel_client_id_params(self._ex, client_id))
             except BytxError as e:
                 if strict or not order_not_open(self._ex.id, e):
                     raise
@@ -2525,6 +2648,10 @@ class Exchange:
         reduce-only, :meth:`_unplaced`): the position remains → :class:`~bytx.errors.PositionCovered`, closed — None,
         read failure — :class:`InvalidOrder` with ``details['position_unverified']``.
 
+        A remainder below the minimum size raises :class:`OrderTooSmall` with ``details['position']``; on BingX, HTX
+        and Bitget it is closed by the exchange's close-whole-position request: the order has no client_id (a passed ``client_id`` is not used), an unclear outcome raises
+        OrderStatusUnknown with ``details['reconcile'] == 'position'`` (check the position, do not retry).
+
         The position's TP/SL are not canceled: where the exchange does not cancel them itself
         (:func:`bytx.exchanges.tp_sl_cancel_on_flat` — Binance) they stay and close the next position on that side.
         To close and cancel them — :meth:`flatten`.
@@ -2752,7 +2879,7 @@ class Exchange:
                         take_profit_client_id: Optional[str] = None,
                         stop_loss_client_id: Optional[str] = None,
                         contracts: Optional[float] = None,
-                        position_side: Optional[str] = None) -> list[TpSlOrder]:
+                        position_side: Optional[str] = None, whole: bool = False) -> list[TpSlOrder]:
         """Places reduce-only TP and/or SL (market execution) on the current position.
 
         side: position side ('long'/'short'; defaults to the only open one),
@@ -2773,6 +2900,18 @@ class Exchange:
         Bybit (position TP/SL) and BingX (``clientOrderID`` only on LIMIT/MARKET, Place order):
         ids are not sent, orders have ``has_client_id=False``. Without ids, they are generated.
 
+        ``whole=True`` — Binance USDⓈ-M only: STOP_MARKET / TAKE_PROFIT_MARKET with ``closePosition=true`` (no
+        quantity, in hedge with positionSide) closes the whole side at trigger time, top-ups included; once the side is
+        flat the exchange itself moves it to EXPIRED (:func:`bytx.exchanges.tp_sl_cancel_on_flat` with ``whole=True``).
+        At most one SL and one TP per side: an existing one (-4130) is returned as is and no second one is placed (its
+        trigger may differ — compare ``trigger_price``); an empty side (-4509) raises
+        :class:`~bytx.errors.PositionAlreadyClosed`. With ``side`` / ``position_side`` the position is not read — the
+        request goes to the exchange at once; without a side it is read (the only open one). With ``size`` /
+        ``contracts`` — ConfigError, on other exchanges — NotSupported.
+
+        A refusal by the SDK before sending (checks, position or mode read) has ``not_sent=True``: nothing was sent to
+        the exchange, a retry is safe.
+
         SL is placed first. If a failure happens after some orders were placed, raises
         :class:`~bytx.errors.ProtectionNotPlaced`, ``details``: ``placed``: already
         placed ones, ``client_ids``: client_ids of all sent (for reconciliation after a
@@ -2783,7 +2922,8 @@ class Exchange:
                                                  side=side, size=size, trigger_by=trigger_by,  # type: ignore[arg-type]
                                                  take_profit_client_id=take_profit_client_id,
                                                  stop_loss_client_id=stop_loss_client_id, contracts=contracts,
-                                                 position_side=position_side)  # type: ignore[arg-type]
+                                                 position_side=position_side,  # type: ignore[arg-type]
+                                                 whole=whole)
         except ProtectionNotPlaced as e:
             if isinstance(e.details, dict) and e.details.get('placed'):
                 await self._tp_sl_placed(e.details['placed'])
@@ -3082,6 +3222,33 @@ class Exchange:
         hit = self._check_prices.get(s)
         return hit[0] if hit is not None and time.monotonic() - hit[1] < _CHECK_PRICE_TTL else None
 
+    def set_check_price(self, symbol: str, price: float) -> None:
+        """Hint the price for the order minimum cost check (for example, the price of the leg the order will follow).
+
+        Lives ``_CHECK_PRICE_TTL`` (5 s) from the call: the next order of the symbol without ``price`` checks the
+        minimum by it, without a REST ticker. A fresh ``ex.stream`` WS cache (book / ticker) takes precedence."""
+        if not price or price <= 0:
+            raise ConfigError(f'check price must be > 0, not {price!r} ({symbol})', exchange=self.name,
+                              details={'symbol': symbol, 'price': price})
+        s = self.symbol(symbol) if self._ex.markets else symbol   # no markets before connect — symbol as is
+        self._check_prices[s] = (float(price), time.monotonic())
+
+    async def check_price(self, symbol: str, side: Optional[Side] = None) -> tuple[float, float]:
+        """The price bytx checks the order minimum cost by: ``(price, time.monotonic() it was obtained)``.
+
+        No request if there is a fresh WS cache (time — now) or a check cache younger than ``_CHECK_PRICE_TTL``
+        (:meth:`set_check_price` hint, average of a filled market order, a previous ticker); otherwise one
+        reference price request (buy — ask, sell — bid, None — mark/mid), and it goes to the cache."""
+        await self.connect()
+        s = self.symbol(symbol)
+        ws = self._ws_price(s, side)
+        if ws:
+            return ws, time.monotonic()
+        hit = self._check_prices.get(s)
+        if hit is not None and time.monotonic() - hit[1] < _CHECK_PRICE_TTL:
+            return hit
+        return await self._check_price(s, side), time.monotonic()
+
     async def _check_price(self, s: str, side: Optional[Side]) -> float:
         """Price for the minimum cost check: from the cache (:meth:`_cached_price`), otherwise the reference price —
         cached."""
@@ -3240,8 +3407,15 @@ class Exchange:
         if quote_params is not None:
             pass  # quote minimums are checked in _spot_quote_buy
         elif amount <= 0 or (m.min_amount and amount < m.min_amount):
-            raise OrderTooSmall(f'size {amount} contracts is below the minimum {m.min_amount} ({s})',
-                                exchange=self.name)
+            close_whole = await self._reduce_below_min(s, m, side, amount, order_type, reduce_only)
+            if self.risk is not None:
+                await self.risk.check(self, s, side, amount * m.contract_size, ref_price, True)
+            # close-whole-position request: order params (leverage, mode, client_id) are not needed. No client_id —
+            # intents/journal do not wait for an order by cid, recover() does not resubmit the close as a plain reduce-only
+            return {'symbol': s, 'type': order_type, 'side': side, 'amount': amount, 'price': None, 'params': {},
+                    'client_id': None, 'submitted_at': int(time.time() * 1000), 'tp_sl': None, 'reduce_only': True,
+                    'journal_role': journal_role, 'attach_client_id': None, 'attach_role': None,
+                    'attach_trigger': None, 'close_whole': close_whole}
         elif not reduce_only and m.min_cost and ref_price:
             cost = amount * m.contract_size * ref_price
             if cost < m.min_cost:
@@ -3346,7 +3520,96 @@ class Exchange:
                 'params': p, 'client_id': cid, 'submitted_at': int(time.time() * 1000),
                 'tp_sl': separate, 'reduce_only': reduce_only, 'journal_role': journal_role,
                 'attach_client_id': attach_cid, 'attach_role': attach_role if attach_cid else None,
-                'attach_trigger': (take_profit if attach_role == 'tp' else stop_loss) if attach_cid else None}
+                'attach_trigger': (take_profit if attach_role == 'tp' else stop_loss) if attach_cid else None,
+                'close_whole': None}
+
+    async def _reduce_below_min(self, s: str, m: Any, side: Side, amount: float, order_type: str,
+                                reduce_only: bool) -> dict:
+        """Size below the exchange minimum raises :class:`OrderTooSmall` (a reduce-only within the position carries
+        ``details['position']``). Exception: a market reduce-only for the whole position (a remainder below the
+        minimum) where the exchange has a close-whole-position request: BingX, HTX, Bitget. Returns the request for
+        :meth:`_close_whole`.
+
+        Docs as of 2026-12-06: reduce-only below the minimum size is rejected by Binance (-4004), OKX (51020,
+        sz >= minSz), BingX (101485); Bybit, Gate, Bitget, KuCoin, HTX, MEXC, BloFin do not say. No exchange allows it
+        explicitly (Binance only below min notional, which reduce-only skips), hence the error before sending."""
+        small = OrderTooSmall(f'size {amount} contracts is below the minimum {m.min_amount} ({s})', exchange=self.name,
+                              details={'symbol': s, 'amount': amount, 'min_amount': m.min_amount})
+        if amount <= 0 or not (reduce_only and m.is_contract):
+            raise small
+        want = 'long' if side == 'sell' else 'short'   # a reduce-only sell reduces a long
+        try:
+            pos = next((p for p in await self.positions([s]) if p.symbol == s and p.side == want), None)
+        except BytxError as e:
+            raise small from e
+        if pos is None or amount > pos.contracts * (1 + 1e-9):
+            raise small
+        small.details['position'] = pos.contracts
+        # the whole position — also when its tail is below the size step (size already snapped down; HTX cross is decimal)
+        whole = amount >= pos.contracts * (1 - 1e-9) or bool(m.amount_step and pos.contracts - amount < m.amount_step)
+        if order_type == 'market' and whole:
+            plan = _close_whole_request(self._ex.id, m, pos, side)
+            if plan is not None:
+                return plan
+        raise small
+
+    async def _close_refused(self, request: dict, error: BytxError) -> BytxError:
+        """An exchange error on a close-whole-position request. A rejection only for an explicit rejection code: an
+        "outcome unknown" code or an error without an exchange code raises OrderStatusUnknown (check the position;
+        there are no client_id scans, retrying is forbidden).
+        "No position" raises PositionAlreadyClosed (an ambiguous code re-reads the position, as for reduce-only)."""
+        if classify_outcome(self._ex.id, error, has_client_id=False) == 'unknown' or not error_codes(error):
+            return _by_position(self._status_unknown(request, error, request['close_whole']['method']))
+        typed = position_error(self._ex.id, error, reduce_only=True)
+        if isinstance(typed, PositionAlreadyClosed):
+            return await self._verify_position_closed(request, typed)
+        return typed or error
+
+    async def _close_whole(self, request: dict) -> Order:
+        """A position below the minimum — closed by the exchange's close-whole-position request (market), see
+        :func:`_close_whole_request`. No client_id reaches the exchange: an unclear outcome is neither reconciled nor
+        retried — :class:`OrderStatusUnknown` with ``details['reconcile'] == 'position'`` and ``client_id_sent=False``:
+        reconcile by the position, not by client_id. Known risk: the position as of the request is closed, including
+        anything added after it was read. The caller's client_id is not used (HTX lightning accepts
+        ``client_order_id``, but with it intents would wait for an order by cid and recover would resubmit the close as
+        a plain reduce-only) — reconciliation is by the position only."""
+        plan = request['close_whole']
+        try:
+            with self._journal_op(request['symbol']):   # a WS event before the REST reply is ours, not foreign_order
+                raw = await self._call(getattr(self._ex, plan['method']), plan['params'], safe=False)
+        except BytxError as e:
+            if classify_outcome(self._ex.id, e, has_client_id=False) == 'exchange_error':
+                raise await self._close_refused(request, e) from e
+            result = await self._unplaced(request, e, reconcile=False)
+            if isinstance(result, OrderStatusUnknown):
+                raise _by_position(result) from e
+            if result is e or not isinstance(result, BytxError):
+                raise   # without reconciliation (reconcile=False) no Order is returned
+            raise result from result.__cause__
+        if (raw or {}).get('status') == 'error':   # HTX: rejection in the response body (err_code / err_msg)
+            raise await self._close_refused(request, ExchangeError(
+                f'{plan["method"]}: {raw.get("err_msg") or raw}', exchange=self.name,
+                code=str(raw.get('err_code') or raw.get('err-code') or '') or None))
+        data = (raw or {}).get('data') or {}
+        failed = data.get('failureList') if isinstance(data, dict) else None
+        if failed:   # Bitget: explicit close rejection (errorCode / errorMsg); "no position" — PositionAlreadyClosed
+            f = failed[0]
+            refused = InvalidOrder(f'close-positions: {f.get("errorMsg") or f}', exchange=self.name,
+                                   code=str(f.get('errorCode') or '') or None,
+                                   details={'symbol': request['symbol'], 'failure': failed})
+            raise await self._close_refused(request, refused)
+        if isinstance(data, dict) and data.get('successList'):
+            data = data['successList'][0]
+        oid = str((data.get('orderId') or data.get('order_id_str') or data.get('order_id') or '')
+                  if isinstance(data, dict) else '')
+        if not oid:
+            raise _by_position(self._status_unknown(
+                request, ExchangeError(f'{plan["method"]}: no order id: {raw}', exchange=self.name), plan['method']))
+        try:
+            return await self.order(request['symbol'], oid)
+        except BytxError:
+            return self._order({'id': oid, 'symbol': request['symbol'], 'type': 'market', 'side': request['side'],
+                                'amount': request['amount'], 'reduceOnly': True}, fallback=request)
 
     # ═══ WebSocket: ex.stream and orders via WS ═════════════════════
     # Implemented in bytx.streams.
@@ -3403,6 +3666,8 @@ class Exchange:
                                           reduce_only=reduce_only, client_id=client_id,
                                           take_profit=take_profit, stop_loss=stop_loss,
                                           params=params)
+        if request.get('close_whole'):
+            return await self._submit_order(request)   # close-whole-position requests have no WS
         await self._pre_submit(request)
         use_ws = self._ws_route('create', request['symbol'], ws=ws)
         if use_ws:
@@ -3410,7 +3675,7 @@ class Exchange:
             fn, order_params = (self._ex.create_order_ws,
                                 ws_create_params(self._ex, request['params'], self.market_type))
         else:
-            fn, order_params = self._ex.create_order, request['params']
+            fn, order_params = self._m('create_order', request['symbol']), request['params']
         try:
             raw = await self._ws_timed('create', use_ws, fn, request['symbol'], request['type'],
                                        request['side'], _ccxt_amount(request), request['price'], order_params)
@@ -3476,7 +3741,7 @@ class Exchange:
         p = (convert.price_to_precision(self._ex, m, price, side if type == 'limit' else None)
              if price is not None else None)
         use_ws = self._ws_route('edit', s, ws=ws)
-        fn = self._ex.edit_order_ws if use_ws else self._ex.edit_order
+        fn = self._ex.edit_order_ws if use_ws else self._m('edit_order', s)
         with self._journal_op(s, [order_id, cids[1] if cids else None]):
             raw = await self._ws_timed('edit', use_ws, fn, order_id, s, type, side, amount, p, params)
         return await self._amend_done(s, order_id, raw, cids)
@@ -3487,7 +3752,7 @@ class Exchange:
         await self.connect()
         s = self.symbol(symbol)
         use_ws = self._ws_route('cancel', s, ws=ws)
-        fn = self._ex.cancel_order_ws if use_ws else self._ex.cancel_order
+        fn = self._ex.cancel_order_ws if use_ws else self._m('cancel_order', s)
         if not order_id and not client_id:
             raise ConfigError(f'order_id or client_id is required ({s})', exchange=self.name, details={'symbol': s})
         # cancel key by client_id, as in REST cancel_order (Binance: origClientOrderId)
@@ -3501,7 +3766,7 @@ class Exchange:
                 # otherwise the order stays on the book
                 if not use_ws or isinstance(e, OrderNotFound):
                     raise
-                raw = await self._ws_timed('cancel', False, self._ex.cancel_order, *args)
+                raw = await self._ws_timed('cancel', False, self._m('cancel_order', s), *args)
         order = self._order(raw, fallback={'id': order_id, 'client_id': client_id, 'symbol': s})
         if self.intents is not None:
             self.intents._on_update(self, order)
@@ -3934,8 +4199,10 @@ class Exchange:
         timeout, "status unknown" and other unclear cases are reconciled; not found raises :class:`OrderStatusUnknown`.
         """
         await self._pre_submit(request)
+        if request.get('close_whole'):
+            return await self._close_whole(request)
         try:
-            raw = await self._call(self._ex.create_order, request['symbol'], request['type'],
+            raw = await self._call(self._m('create_order', request['symbol']), request['symbol'], request['type'],
                                    request['side'], _ccxt_amount(request), request['price'],
                                    request['params'], safe=False)
         except BytxError as e:
@@ -4017,6 +4284,17 @@ class Exchange:
                      and (p.side == side or not p.hedged)]
         if not open_rows:
             return typed
+        # only a definite one-way (hedged is False); None means the mode is unknown (HTX): PositionCovered as before
+        opposite = next((p for p in open_rows if p.hedged is False and p.side and p.side != side), None)
+        if opposite is not None:
+            # one-way: reduce-only that would increase the position (buy on long) — explicit rejection, position untouched
+            wrong = InvalidOrder(
+                f'reduce-only {request.get("side")} does not reduce the {s} {opposite.side} position '
+                f'({opposite.contracts} contracts): {typed.message or typed}', exchange=self.name, code=typed.code,
+                details={'symbol': s, 'side': request.get('side'), 'position_side': opposite.side,
+                         'contracts': opposite.contracts, 'code': typed.code})
+            wrong.__cause__ = typed
+            return wrong
         contracts = sum(float(p.contracts or 0) for p in open_rows)
         from loguru import logger
         logger.error(f'{self.name}: close rejected: {s} {side} covered by resting reduce orders ({typed.code}) '
@@ -4237,10 +4515,52 @@ _NO_BATCH: dict[str, Callable[[dict], bool]] = {
 }
 
 
+def _close_whole_request(ex_id: str, m: Any, pos: Position, side: Side) -> Optional[dict]:
+    """A close-whole-position request per the exchange's official docs; None — the exchange has none (or no position id).
+
+    - BingX: POST /openApi/swap/v1/trade/closePosition — ``positionId`` (one-click close, market).
+    - HTX USDT-M: POST /linear-swap-api/v1/swap_cross_lightning_close_position (cross) /
+      swap_lightning_close_position (isolated) — ``contract_code``, ``volume`` (contracts, required),
+      ``direction`` (sell closes a long); ``order_price_type`` market by default. Docs: the unfilled part of a
+      lightning order becomes a limit order.
+    - Bitget v2 mix: POST /api/v2/mix/order/close-positions — ``symbol`` (always: without it every position of the
+      productType is closed), ``productType``, ``holdSide`` (not sent in one-way, hedge — only that side)."""
+    if ex_id == 'bingx':
+        pid = (pos.raw.get('info') or {}).get('positionId')
+        return {'method': 'swapV1PrivatePostTradeClosePosition', 'params': {'positionId': str(pid)}} if pid else None
+    if ex_id == 'htx' and m.raw.get('linear') and m.raw.get('swap'):
+        cross = (pos.margin_mode or '').lower() == 'cross'
+        if not cross and (pos.margin_mode or '').lower() != 'isolated':
+            return None
+        if pos.contracts <= 0 or (not cross and pos.contracts != int(pos.contracts)):
+            return None   # isolated: volume is "long" — a fraction is not rounded (0.4 -> 0, 0.6 -> above the position)
+        method = ('contractPrivatePostLinearSwapApiV1SwapCrossLightningClosePosition' if cross
+                  else 'contractPrivatePostLinearSwapApiV1SwapLightningClosePosition')
+        # docs: cross volume is decimal, isolated is long
+        return {'method': method, 'params': {'contract_code': m.id,
+                                             'volume': pos.contracts if cross else int(pos.contracts),
+                                             'direction': side}}
+    if ex_id == 'bitget':
+        from bytx.protection import _bitget_product
+        params = {'symbol': m.id, 'productType': _bitget_product(m)}
+        if pos.hedged is not False:
+            params['holdSide'] = pos.side   # docs: one-way "should be left blank", hedge — only that side
+        return {'method': 'privateMixPostV2MixOrderClosePositions', 'params': params}
+    return None
+
+
+def _by_position(unknown: OrderStatusUnknown) -> OrderStatusUnknown:
+    """Close-whole-position outcome unknown: no client_id was sent — reconcile by the position only."""
+    unknown.details = {**(unknown.details or {}), 'reconcile': 'position', 'client_id_sent': False}
+    unknown.message = f'{unknown.message or unknown} — no client_id was sent, reconcile by the position, do not retry'
+    unknown.args = (unknown.message,)
+    return unknown
+
+
 def _batch_endpoint(ex: Any, requests: list[dict]) -> bool:
     """Whether a single-request batch (createOrders) is possible for the ``requests`` markets."""
-    if not ex.has.get('createOrders'):
-        return False
+    if not ex.has.get('createOrders') or any(r.get('close_whole') for r in requests):
+        return False   # close_whole is a separate close-position request (_send_order)
     if ex.id in _BATCH_ONE_SYMBOL and len({r['symbol'] for r in requests}) > 1:
         return False
     rule = _NO_BATCH.get(ex.id)
@@ -4271,7 +4591,7 @@ def create_exchange(name: str, *, api_key: Optional[str] = None, secret: Optiona
                     pre_submit: Optional[Callable[[dict], Any]] = None,
                     journal: Optional['PositionJournal'] = None, paper: bool = False,
                     paper_config: Optional['PaperConfig'] = None,
-                    intents: Optional['IntentStore'] = None) -> Exchange:
+                    intents: Optional['IntentStore'] = None, engine: Optional[str] = None) -> Exchange:
     """Creates an exchange client.
 
     name: binance, bybit, okx, bingx, hyperliquid, kucoin.
@@ -4321,6 +4641,9 @@ def create_exchange(name: str, *, api_key: Optional[str] = None, secret: Optiona
     intents: :class:`bytx.recovery.IntentStore`: every order is written to sqlite before
     sending, the outcome after; at startup :meth:`Exchange.recover` reconciles them with the exchange (pick up
     live ones, re-create missing ones with the same client_id, close dangling ones).
+    engine (native): 'auto' (default) uses the native connector only for accepted operations,
+    'native' for everything it supports, 'ccxt' as before; without the argument — ``BYTX_ENGINE_<EXCHANGE>`` or
+    ``BYTX_ENGINE``. Whatever the native connector does not support goes through ccxt.
     """
     if market not in ('swap', 'spot'):
         raise ConfigError("market: 'swap' or 'spot'", exchange=name.lower(), details={'market': market})
@@ -4345,7 +4668,7 @@ def create_exchange(name: str, *, api_key: Optional[str] = None, secret: Optiona
     exchange = Exchange(ex, name=name.lower(), market_type=market, demo=demo, proxy=proxy_obj,
                         margin_mode=margin_mode, hedge=hedge, client_id_prefix=client_id_prefix,
                         client_id_strict=client_id_strict, pre_submit=pre_submit, journal=journal,
-                        intents=intents)
+                        intents=intents, engine=engine)
     exchange._net.configure(rate_limit_key=rate_limit_key, rate_limit=rate_limit, retries=retries,
                             backoff=backoff, time_sync_interval=time_sync_interval)
     if risk is not None:

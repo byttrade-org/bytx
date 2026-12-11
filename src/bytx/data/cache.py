@@ -23,6 +23,15 @@ from typing import Any, Iterable, Literal, Optional
 Fmt = Literal['auto', 'parquet', 'csv']
 Interval = tuple[int, int]
 META_VERSION = 1
+# 2026-12-04: Gate/MEXC perp candle volume used to be stored in contracts, now in coins — old entries are not read
+_CANDLES_IN_COINS_VERSION = 2
+_CANDLES_WERE_CONTRACTS = frozenset({'gate', 'gateio', 'mexc'})
+
+
+def _version(key: 'CacheKey') -> int:
+    if key.kind == 'candles' and key.market_type != 'spot' and key.exchange in _CANDLES_WERE_CONTRACTS:
+        return _CANDLES_IN_COINS_VERSION
+    return META_VERSION
 
 #: series columns and types (int / float / str; empty value is None)
 COLUMNS: dict[str, tuple[tuple[str, type], ...]] = {
@@ -121,7 +130,7 @@ class HistoryCache:
         meta_path = self._meta_path(key)
         try:
             meta = json.loads(meta_path.read_text(encoding='utf-8'))
-            if meta.get('v') != META_VERSION:
+            if meta.get('v') != _version(key):
                 return [], []
             data = meta_path.parent / str(meta['file'])
             covered = merge((int(a), int(b)) for a, b in meta.get('covered') or [])
@@ -138,7 +147,7 @@ class HistoryCache:
         ext = 'parquet' if self.fmt == 'parquet' else 'csv'
         data = meta_path.with_name(meta_path.name.replace('.meta.json', f'.{ext}'))
         self._write(data, key.kind, rows)
-        meta = {'v': META_VERSION, 'file': data.name, 'format': self.fmt, 'exchange': key.exchange,
+        meta = {'v': _version(key), 'file': data.name, 'format': self.fmt, 'exchange': key.exchange,
                 'market_type': key.market_type, 'demo': key.demo, 'kind': key.kind, 'symbol': key.symbol,
                 'timeframe': key.timeframe, 'covered': [list(i) for i in merge(covered)]}
         _atomic_write(meta_path, json.dumps(meta, ensure_ascii=False, indent=1).encode('utf-8'))

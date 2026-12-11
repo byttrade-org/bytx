@@ -27,6 +27,10 @@ Patches on the instance only (method wrappers, ``urls``); repeated ``apply`` is 
   UnsubscribeError, and the subscription key (``ethusdt@ticker``) stays in ``client.subscriptions``: a repeated
   ``watch_ticker`` of the same symbol sends no SUBSCRIBE and stays silent. Fixed: an own unsubscribe hash, the
   subscription keys are removed after the reply.
+- **listenKeyExpired** (USDⓈ-M «User Data Streams» → «Event: User Data Stream Expired»): the event is not
+  related to a WS disconnect; after it no user data arrive until a new listenKey is used. ccxt 4.4.85
+  doesn't handle the event — the socket stays open and silent. The key is reset (the next ``authenticate``
+  does POST listenKey) and the connection is closed via ``client.on_error`` — the stream supervisor reconnects.
 - **Packing subscriptions into connections** (:func:`pack_streams`, the market hub): ccxt spreads subscriptions
   round-robin over ``streamLimits`` (50) connections — 50 symbols = 50 WS. With packing a subscription goes to
   the lowest-numbered connection that has room.
@@ -509,6 +513,24 @@ def _patch_un_watch_tickers(exchange: Any) -> None:
     exchange.un_watch_tickers = un_watch_tickers
 
 
+def _patch_listen_key_expired(exchange: Any) -> None:
+    original = exchange.handle_message
+
+    def handle_message(client, message):
+        if isinstance(message, dict) and message.get('e') == 'listenKeyExpired':
+            key = message.get('listenKey')
+            for type_ in ('future', 'delivery', 'margin'):
+                opts = exchange.options.get(type_)
+                if isinstance(opts, dict) and key and opts.get('listenKey') == key:
+                    exchange.options[type_] = exchange.extend(opts, {'listenKey': None, 'lastAuthenticatedTime': 0})
+            from ccxt.base.errors import NetworkError
+            client.on_error(NetworkError(f'{exchange.id}: listenKeyExpired — new listenKey and reconnect'))
+            return None
+        return original(client, message)
+
+    exchange.handle_message = handle_message
+
+
 def apply(exchange: Any) -> None:
     """ccxt binance instance patches (idempotent)."""
     if getattr(exchange, _APPLIED_ATTR, False):
@@ -524,6 +546,7 @@ def apply(exchange: Any) -> None:
         _patch_un_watch_tickers(exchange)
         _patch_ws_order_timestamp(exchange)
         _patch_algo_update(exchange)
+        _patch_listen_key_expired(exchange)
         _patch_spot_user_data(exchange)
         _patch_client_routing(exchange)
         _use_agg_trades_on_futures(exchange)

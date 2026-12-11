@@ -22,12 +22,17 @@ https://github.com/gateio/gateapi-python/tree/master/docs), fixtures ``tests/gro
 - **Cancel by text** (cancel_futures_order / Spot cancel_order: ``order_id`` — «Order ID returned, or user custom
   ID (i.e., text field)»): ccxt ``cancel_order`` doesn't read the ``clientOrderId`` key — it sends DELETE …/orders/None
   with a stray ``clientOrderId`` in the query. Without an id — text goes into the path.
+- **No price-triggered order** (GET /futures/{settle}/price_orders/{order_id}, v4.106.174: «Business error response
+  when the price-triggered order does not exist (HTTP 205)»; testnet 2026-12-09 — label ``AUTO_ORDER_NOT_FOUND``,
+  code 1034): ccxt does not know the label — ExchangeError instead of OrderNotFound.
 - **user id in WS** (Futures WebSocket, futures.orders / usertrades / positions: parameter «user id — User id»):
   ccxt requires ``uid`` (ArgumentsRequired), the SDK doesn't set it — taken from GET /account/detail (``user_id``).
 """
 from __future__ import annotations
 
 from typing import Any, Optional
+
+from ccxt.base.errors import OrderNotFound
 
 TESTNET_REST = 'https://api-testnet.gateapi.io/api/v4'
 TESTNET_WS = {'spot': 'wss://ws-testnet.gate.com/v4/ws/spot',
@@ -173,6 +178,12 @@ def _fix_ws_uid(exchange: Any) -> None:
     exchange.subscribe_private = subscribe_private
 
 
+def _fix_errors(exchange: Any) -> None:
+    exceptions = dict(exchange.exceptions)
+    exceptions['exact'] = {**(exceptions.get('exact') or {}), 'AUTO_ORDER_NOT_FOUND': OrderNotFound}
+    exchange.exceptions = exceptions
+
+
 def apply(exchange: Any) -> None:
     _fix_testnet(exchange)
     _fix_contract_fees(exchange)
@@ -180,3 +191,4 @@ def apply(exchange: Any) -> None:
     _fix_order_status(exchange)
     _fix_cancel_by_text(exchange)
     _fix_ws_uid(exchange)
+    _fix_errors(exchange)

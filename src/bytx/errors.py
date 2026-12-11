@@ -133,6 +133,9 @@ class BytxError(Exception):
     """Base of all SDK errors."""
 
     retryable: bool = False
+    #: True — the SDK refused before sending a request to the exchange (checks, position/mode read): no order was
+    #: sent, a retry is safe. False — the request may have been sent (or the method does not set it); set by set_tp_sl
+    not_sent: bool = False
     #: unified error code (the class sets the default)
     error_code: ErrorCode = ErrorCode.UNKNOWN_ERROR
 

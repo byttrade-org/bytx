@@ -42,7 +42,7 @@ from bytx.errors import (
 
 Policy = Literal['latest', 'queue']
 State = Literal['connected', 'disconnected', 'reconnecting', 'resynced', 'stale', 'crossed', 'nonce',
-                'stopped']
+                'stopped', 'mode']
 
 # Silence (s) after which a stream is considered hung. None — no watchdog
 # (private streams may legitimately stay silent for hours; trades and candles of an illiquid
@@ -52,6 +52,7 @@ DEFAULT_STALE_AFTER: dict[str, Optional[float]] = {
     'best_bid_ask': 10.0,
     'ticker': 30.0,
     'trades': None,
+    'liquidations': None,
     'candles': None,
     'orders': None,
     'fills': None,
@@ -146,6 +147,8 @@ class StateEvent:
     delay: Optional[float] = None
     error: Optional[BaseException] = None
     reason: Optional[str] = None
+    # 'stale' — how long the stream was silent; 'resynced' — how long the outage lasted (from 'disconnected'), s
+    duration: Optional[float] = None
     timestamp: float = field(default_factory=time.time)
 
 
@@ -167,6 +170,8 @@ class FeedStats:
     last_message_at: Optional[float] = None
     last_error: Optional[str] = None
     latency_last_ms: Optional[float] = None
+    mode: Optional[str] = None           # book: 'diff' | 'partial' (None — the stream has no modes)
+    mode_reason: Optional[str] = None
     latency_max_ms: Optional[float] = None
     _latency: deque = field(default_factory=lambda: deque(maxlen=1000), repr=False)
 
@@ -186,6 +191,7 @@ class FeedStats:
             'last_message_age': (None if self.last_message_at is None
                                  else time.time() - self.last_message_at),
             'last_error': self.last_error,
+            'mode': self.mode, 'mode_reason': self.mode_reason,
             'latency_ms': {
                 'last': self.latency_last_ms,
                 'avg': sum(lat) / len(lat) if lat else None,
@@ -549,6 +555,8 @@ class Feed:
         self._task: Optional[asyncio.Task] = None
         self.error: Optional[BaseException] = None
         self._stale_strikes = 0                # consecutive watchdog triggers without messages
+        self._last_mono = 0.0                  # monotonic time of the last message (silence duration)
+        self._down_at = 0.0                    # monotonic start of the outage (duration in 'resynced')
         self._stopping = False                 # stop() cancelled the task (Python 3.10: no Task.cancelling)
         self.started_at = 0.0                  # time.monotonic() of loop start (attach)
         self._ready = False                    # subscription confirmed or data arrived
@@ -661,12 +669,17 @@ class Feed:
         finally:
             if not task.done():
                 task.cancel()
+            elif not task.cancelled():
+                # stop() arrived after the wait had already ended (_Stale): retrieve the exception,
+                # otherwise asyncio logs «Task exception was never retrieved»
+                task.exception()
 
     def _publish(self, raw: Any) -> None:
         items = self.spec.convert(raw, self)
         st = self.stats
         st.messages += 1
         st.last_message_at = time.time()
+        self._last_mono = time.monotonic()
         self._stale_strikes = 0
         if not items:
             return
@@ -683,11 +696,30 @@ class Feed:
                 mb.put(item)
 
     async def _run(self) -> None:
+        """The stream task never dies silently: a failure in the reconnect bookkeeping (spec state reset,
+        unsubscribe, listeners) — 'disconnected' and a loop restart after backoff(1)."""
+        resumed = False
+        while True:
+            try:
+                return await self._loop(resumed)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001 — otherwise the stream would die without a trace
+                logger.warning(f'{self.hub.name} {self.name}: stream loop failed, restarting: {e!r}')
+                st = self.stats
+                st.errors += 1
+                st.last_error = repr(e)
+                st.state = 'disconnected'
+                self._down_at = time.monotonic()
+                self.hub._emit('disconnected', self, attempt=1, error=e, reason='internal')
+                resumed = True
+                await _sleep(self.hub.config.backoff(1))
+
+    async def _loop(self, reconnecting: bool = False) -> None:
         cfg = self.hub.config
         stale = cfg.stale_for(self.spec.kind)
         attempt = 0
         rejections = 0           # consecutive exchange rejections without a single received message
-        reconnecting = False
         while True:
             connected_at: Optional[float] = None
             error: BaseException
@@ -707,7 +739,8 @@ class Feed:
                 self.hub._emit('connected', self, attempt=attempt)
                 if reconnecting:
                     self.stats.resyncs += 1
-                    self.hub._emit('resynced', self, attempt=attempt)
+                    self.hub._emit('resynced', self, attempt=attempt,
+                                   duration=round(time.monotonic() - self._down_at, 3))
                     reconnecting = False
 
             try:
@@ -735,7 +768,8 @@ class Feed:
                 self._stale_strikes += 1
                 reason = f'no messages for {stale} s'
                 error = NetworkError(f'stream {self.name} hung: {reason}', exchange=self.hub.name)
-                self.hub._emit('stale', self, attempt=attempt, reason=reason)
+                self.hub._emit('stale', self, attempt=attempt, reason=reason,
+                               duration=round(time.monotonic() - max(cycle_at, self._last_mono), 3))
                 await self._recover_stale(stale)  # type: ignore[arg-type]
             except Resync as e:
                 if e.kind == 'crossed':
@@ -759,6 +793,7 @@ class Feed:
                 if self.spec.on_reconnect is not None:
                     # order book: recreate the connection so ccxt takes a fresh snapshot
                     force_reconnect(self.hub.ccxt, self.spec.tokens, 'error')
+            self._down_at = time.monotonic()
             if self.spec.on_reconnect is not None:
                 self.spec.on_reconnect(self)
 
