@@ -385,8 +385,8 @@ class PaperExchange(Exchange):
         return self.engine.open_orders(self.symbol(symbol) if symbol else None)
 
     async def closed_orders(self, symbol: Optional[str] = None, *, since: Optional[int] = None,
-                            limit: Optional[int] = None) -> list[Order]:
-        await self.connect()
+                            limit: Optional[int] = None, canceled: bool = False) -> list[Order]:
+        await self.connect()  # paper always returns canceled ones too: canceled is for compatibility with Exchange
         rows = [o for o in self.engine.orders(self.symbol(symbol) if symbol else None)
                 if o.status != 'open' and (since is None or (o.timestamp or 0) >= since)]
         return rows[-limit:] if limit else rows
@@ -683,10 +683,13 @@ class PaperExchange(Exchange):
                         take_profit_client_id: Optional[str] = None,
                         stop_loss_client_id: Optional[str] = None,
                         contracts: Optional[float] = None,
-                        position_side: Optional[str] = None) -> list[TpSlOrder]:
-        """As in Exchange: engine reduce-only triggers (SL is placed first, TP before SL in the response)."""
+                        position_side: Optional[str] = None, whole: bool = False) -> list[TpSlOrder]:
+        """As in Exchange: engine reduce-only triggers (SL is placed first, TP before SL in the response).
+        ``whole`` — the whole position size at placement time (the engine cancels on flat itself)."""
         if take_profit is None and stop_loss is None:
             raise ConfigError('take_profit and/or stop_loss is required', exchange=self.name)
+        if whole and (size is not None or contracts is not None):
+            raise ConfigError('whole=True covers the whole position, without size / contracts', exchange=self.name)
         if take_profit_client_id and take_profit_client_id == stop_loss_client_id:
             raise ConfigError('TP and SL client_id are the same', exchange=self.name)
         await self.connect()

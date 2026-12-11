@@ -20,6 +20,23 @@ Reference — Bybit V5 docs (https://bybit-exchange.github.io/docs/v5):
   «Order does not exist.», empty ``orderId``). ccxt 4.4.65 merges the code into the ``result.list`` row for
   create-batch and amend-batch, but not for cancel-batch: an item rejection (including rate limit 10006) looked
   like a cancel.
+- websocket/private/order, spot: ccxt ``parse_ws_spot_order`` takes the fee currency from ``N`` (a v3 field), v5
+  has no such field — the fee came without a currency. Currency ← ``cumFeeDetail`` → ``feeCurrency`` → the enum
+  rule «Spot Fee Currency Instruction»: fee > 0 — buy in base, sell in the settle currency; < 0 (maker rebate) —
+  the other way round.
+- order/history (since 2026-12-03): without ``orderStatus`` Cancelled, Rejected and Deactivated are not returned —
+  only when the status is given explicitly (for 24 h), and an explicit Cancelled excludes partially filled orders.
+  ccxt 4.4.65 ``fetch_canceled_and_closed_orders`` sends no status — cancelled orders were lost; each of the three
+  statuses is now requested separately (demo still follows the old rule and rejects a comma-separated list, 10001
+  «Order status is wrong.»; a single status works on both).
+- websocket/private/order, execution, position: for the unified account ccxt subscribes to the all-in-one topics
+  ``order`` / ``execution`` / ``position`` (all categories) — a spot order event of the same key reached the swap
+  session, where ``DOGEUSDT`` exists only as linear, and was parsed as the perp order ``DOGE/USDT:USDT`` (and vice
+  versa in a spot session). Subscription — the session's categorised topics (``order.spot`` / ``order.linear`` +
+  ``order.inverse``; the docs do not allow all-in-one and categorised topics in one request). Positions — the
+  all-in-one topic ``position``: demo (stream-demo, 2026-12-11) rejects ``position.inverse``, and on a rejected
+  subscription ccxt rejects every pending wait of the connection — orders/fills of a swap session went silent; the
+  topic has no spot positions, foreign categories are dropped by the SDK stream.
 """
 from __future__ import annotations
 
@@ -35,12 +52,15 @@ def apply(exchange: Any) -> None:
     _patch_future_markets(exchange)
     _patch_order_book_nonce(exchange)
     _patch_order_fee(exchange)
+    _patch_ws_spot_order_fee(exchange)
     _patch_order_remaining(exchange)
     _patch_position_realized_pnl(exchange)
     _patch_ws_order_book_levels(exchange)
     _patch_ticker_time(exchange)
     _patch_ws_hedge_position_side(exchange)
     _patch_cancel_batch_codes(exchange)
+    _patch_canceled_and_closed_orders(exchange)
+    _patch_ws_private_categories(exchange)
     setattr(exchange, _PATCHED_ATTR, True)
 
 
@@ -112,15 +132,47 @@ def _patch_order_fee(ex: Any) -> None:
             category = 'spot' if m.get('spot') else 'linear' if m.get('linear') else None
         if category not in ('linear', 'spot'):
             return result  # inverse/option: cumExecFee is the current field
-        fees = [{'cost': ex.parse_number(cost), 'currency': ex.safe_currency_code(coin)}
-                for coin, cost in detail.items() if cost not in (None, '')]
-        if not fees:
-            return result
-        result['fees'] = fees
-        result['fee'] = dict(fees[0]) if len(fees) == 1 else None
-        return result
+        return _set_detail_fees(ex, result, detail)
 
     ex.parse_order = parse_order
+
+
+def _set_detail_fees(ex: Any, result: dict, detail: dict) -> dict:
+    fees = [{'cost': ex.parse_number(cost), 'currency': ex.safe_currency_code(coin)}
+            for coin, cost in detail.items() if cost not in (None, '')]
+    if fees:
+        result['fees'] = fees
+        result['fee'] = dict(fees[0]) if len(fees) == 1 else None
+    return result
+
+
+def _patch_ws_spot_order_fee(ex: Any) -> None:
+    """Spot order fee currency from WS ``order`` (ccxt reads v3 ``N``): ``cumFeeDetail`` → ``feeCurrency`` →
+    the Bybit rule by side and fee sign."""
+    if not hasattr(ex, 'parse_ws_spot_order'):  # REST instance without ccxt.pro
+        return
+    orig = ex.parse_ws_spot_order
+
+    def parse_ws_spot_order(order, market=None):
+        result = orig(order, market)
+        if not isinstance(order, dict):
+            return result
+        detail = order.get('cumFeeDetail')
+        if isinstance(detail, dict) and detail:
+            return _set_detail_fees(ex, result, detail)
+        fee = result.get('fee')
+        if not fee or fee.get('currency') is not None:
+            return result
+        code = ex.safe_currency_code(order['feeCurrency']) if order.get('feeCurrency') else None
+        if code is None:
+            m = ex.safe_market(order.get('symbol'), market, None, 'spot')
+            cost = ex.safe_number(fee, 'cost') or 0
+            base_side = 'buy' if cost > 0 else 'sell'   # < 0 — maker rebate: buy pays in the settle currency
+            code = m.get('base') if result.get('side') == base_side else m.get('quote')
+        result['fee'] = {**fee, 'currency': code}
+        return result
+
+    ex.parse_ws_spot_order = parse_ws_spot_order
 
 
 def _patch_order_remaining(ex: Any) -> None:
@@ -244,6 +296,33 @@ def _patch_cancel_batch_codes(ex: Any) -> None:
     ex.private_post_v5_order_cancel_batch = private_post_v5_order_cancel_batch
 
 
+# order/history: statuses not returned without orderStatus (V5 changelog, 2026-12-03)
+_HIDDEN_STATUSES = ('Cancelled', 'Rejected', 'Deactivated')
+
+
+def _patch_canceled_and_closed_orders(ex: Any) -> None:
+    """fetch_canceled_and_closed_orders without ``orderStatus`` — a request without a status (filled and partially
+    filled) plus one request for each of Cancelled, Rejected, Deactivated; duplicates by id dropped, ``limit`` — latest."""
+    original = getattr(ex, 'fetch_canceled_and_closed_orders', None)
+    if original is None:
+        return
+
+    async def fetch_canceled_and_closed_orders(symbol=None, since=None, limit=None, params={}):  # noqa: B006 — ccxt
+        paginate, _ = ex.handle_option_and_params(params, 'fetchCanceledAndClosedOrders', 'paginate')
+        if paginate or 'orderStatus' in params or 'cursor' in params:
+            return await original(symbol, since, limit, params)
+        rows = await original(symbol, since, limit, params)
+        for status in _HIDDEN_STATUSES:
+            rows += await original(symbol, since, limit, {**params, 'orderStatus': status})
+        by_id: dict = {}
+        for o in rows:
+            by_id.setdefault(o.get('id'), o)
+        out = sorted(by_id.values(), key=lambda o: o.get('timestamp') or 0)
+        return out[-limit:] if limit else out
+
+    ex.fetch_canceled_and_closed_orders = fetch_canceled_and_closed_orders
+
+
 _HEDGE_IDX_SIDE = {1: 'Buy', 2: 'Sell'}
 
 
@@ -262,3 +341,42 @@ def _patch_ws_hedge_position_side(ex: Any) -> None:
         orig_handle(client, message)
 
     ex.handle_positions = handle_positions
+
+
+_CATEGORY_TOPICS = ('order', 'execution')   # position — all-in-one topic (see the module)
+
+
+def session_categories(ex: Any) -> list[str]:
+    """Session categories: spot — ['spot']; swap — linear/inverse among the loaded markets (both by default)."""
+    if ex.options.get('defaultType') == 'spot':
+        return ['spot']
+    loaded = ex.options.get('fetchMarkets') or ['linear', 'inverse']
+    return [c for c in ('linear', 'inverse') if c in loaded] or ['linear', 'inverse']
+
+
+def _patch_ws_private_categories(ex: Any) -> None:
+    """Private topics of the unified account — the session's categorised topics (see module, websocket/private/order)."""
+    if not hasattr(ex, 'watch_topics'):
+        return
+
+    def own(url: Any, topics: Any) -> Any:
+        if 'v5/private' not in str(url) or not isinstance(topics, list):
+            return topics
+        cats = session_categories(ex)
+        out = []
+        for t in topics:
+            cs = cats if t in _CATEGORY_TOPICS else []
+            out.extend(f'{t}.{c}' for c in cs) if cs else out.append(t)
+        return out
+
+    watch_topics, un_watch_topics = ex.watch_topics, ex.un_watch_topics
+
+    async def watch_topics_own(url, messageHashes, topics, params={}):
+        return await watch_topics(url, messageHashes, own(url, topics), params)
+
+    async def un_watch_topics_own(url, topic, symbols, messageHashes, subMessageHashes, topics, params={},
+                                  subExtension={}):
+        return await un_watch_topics(url, topic, symbols, messageHashes, subMessageHashes, own(url, topics), params,
+                                     subExtension)
+
+    ex.watch_topics, ex.un_watch_topics = watch_topics_own, un_watch_topics_own

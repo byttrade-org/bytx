@@ -129,6 +129,7 @@ class FakeVenue:
             c.privateFuturesPostSettlePriceOrders = self.gate_price_order
             c.privateFuturesGetSettlePriceOrders = self.gate_price_orders
             c.privateFuturesDeleteSettlePriceOrdersOrderId = self.gate_cancel_price_order
+            c.privateFuturesGetSettleAccounts = self.gate_account
         elif c.id == 'mexc':
             c.contractPrivateGetPositionOpenPositions = self.mexc_open_positions
             c.contractPrivatePostStoporderCancel = self.mexc_cancel_stop
@@ -353,6 +354,10 @@ class FakeVenue:
         return [dict(p) for p in self.plans.values() if p.get('status') == 'open'
                 and (not req.get('contract') or p['initial'].get('contract') == req['contract'])]
 
+    async def gate_account(self, req: Any = None) -> dict:
+        # account position mode (is_hedge_mode) — single: the emulator trades one-way
+        return {'currency': 'USDT', 'position_mode': 'single', 'in_dual_mode': False}
+
     async def gate_cancel_price_order(self, req: dict) -> dict:
         self.calls.append(('cancel_price_order', dict(req)))
         plan = self.plans.get(str(req.get('order_id')))
@@ -500,6 +505,7 @@ def make_exchange(name: str, *, symbols: Optional[list[str]] = None, **kwargs: A
     cid = ccxt_id(name)
     kwargs.setdefault('margin_mode', 'cross')
     kwargs.setdefault('hedge', False)
+    kwargs.setdefault('engine', 'ccxt')   # the emulator replaces ccxt methods — the native connector would bypass it
     creds = HL_CREDS if cid == 'hyperliquid' else CREDS
     for k, v in creds.items():
         kwargs.setdefault(k, v)

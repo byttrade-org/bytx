@@ -278,6 +278,114 @@ def _patch_ws_trade_inst_id_code(ex: Any) -> None:
     ex.watch = watch
 
 
+def _drop_ws_port(urls: Any) -> Any:
+    if isinstance(urls, dict):
+        return {k: _drop_ws_port(v) for k, v in urls.items()}
+    if isinstance(urls, str) and urls.startswith('wss://'):
+        return urls.replace(':8443/', '/')
+    return urls
+
+
+def _patch_ws_port(ex: Any) -> None:
+    """WS without port 8443 (V5 changelog, Upcoming changes: port 8443 is retired — public internet since
+    2026-10-31, «wss://ws.okx.com:8443/ws/v5/public» → «wss://ws.okx.com/ws/v5/public», demo — wspap.okx.com).
+    ccxt 4.4.65 connects to :8443 (prod and test): once the port is off, OKX WS would not connect. All addresses are
+    fixed (test and those saved by sandbox mode) — before and after set_sandbox_mode."""
+    ex.urls = _drop_ws_port(ex.urls)
+
+
+def session_inst_type(ex: Any) -> str:
+    """instType of the session's private subscriptions (WS Order channel / Positions channel: SPOT, MARGIN, SWAP,
+    FUTURES, OPTION, ANY): spot session — SPOT; swap — SWAP or FUTURES by the markets it loads; swap + dated — ANY
+    (foreign events are dropped by :func:`_patch_ws_foreign_inst`)."""
+    if ex.options.get('defaultType') == 'spot':
+        return 'SPOT'
+    kinds = {'swap': 'SWAP', 'future': 'FUTURES', 'futures': 'FUTURES'}
+    types = {kinds[t] for t in ex.options.get('fetchMarkets') or ['swap'] if t in kinds}
+    return types.pop() if len(types) == 1 else 'ANY'
+
+
+def _patch_ws_own_inst_type(ex: Any) -> None:
+    """Private channels orders / orders-algo / positions — by the session's instType, not ANY (ccxt default).
+
+    With ANY, a spot order event of the same key reached the swap client, which has no spot markets: ccxt
+    ``market()`` raised in the receive loop, ``receive_loop`` called ``client.reset`` and rejected every pending
+    future of the connection, including the login of an in-flight ``create_order_ws`` (demo OKX 2026-12-10: the perp
+    leg was never sent). In the spot client (markets of all types) perp orders leaked into the spot order stream.
+    """
+    inst = session_inst_type(ex)
+    for name in ('watchOrders', 'watchMyTrades'):
+        opts = ex.options.setdefault(name, {})
+        if str(opts.get('type', 'ANY')).upper() == 'ANY':
+            opts['type'] = inst
+    if not hasattr(ex, 'watch_positions'):
+        return
+    original = ex.watch_positions
+    # Positions channel has no SPOT instType (MARGIN, SWAP, FUTURES, OPTION, ANY) — a spot session has no positions
+    pos_inst = 'ANY' if inst == 'SPOT' else inst
+
+    async def watch_positions(symbols=None, since=None, limit=None, params={}):
+        if not symbols and 'instType' not in (params or {}):
+            params = {**(params or {}), 'instType': pos_inst}
+        return await original(symbols, since, limit, params)
+
+    ex.watch_positions = watch_positions
+
+
+def _patch_ws_foreign_inst(ex: Any) -> None:
+    """An orders / orders-algo event for an instId that is not among the session's markets (another type of the same
+    key, a market listed after load_markets) is skipped with a log line instead of ``market()`` raising in the receive
+    loop: ccxt turns the exception into ``client.reset`` and rejects every pending future of the connection (WS
+    orders, login). positions are parsed via ``safe_market`` — it does not raise, left as is."""
+    if not hasattr(ex, 'handle_orders'):
+        return
+    seen: set = set()
+
+    def own(message: Any) -> Any:
+        by_id = getattr(ex, 'markets_by_id', None)
+        data = message.get('data') if isinstance(message, dict) else None
+        if not by_id or not isinstance(data, list):
+            return message
+        keep = []
+        for item in data:
+            inst_id = item.get('instId') if isinstance(item, dict) else None
+            if inst_id and inst_id not in by_id:
+                if inst_id not in seen:
+                    seen.add(inst_id)
+                    logger.warning(f'okx WS {ex.safe_string(message.get("arg") or {}, "channel")}: {inst_id} '
+                                   f'is not among the session markets — event skipped')
+                continue
+            keep.append(item)
+        return message if len(keep) == len(data) else ({**message, 'data': keep} if keep else None)
+
+    original = ex.handle_orders
+
+    def handle_orders(client, message, *args):
+        message = own(message)
+        if message is not None:
+            return original(client, message, *args)
+
+    ex.handle_orders = handle_orders
+
+
+def _patch_ws_relogin(ex: Any) -> None:
+    """Login after ``client.reset`` (connection still open): reset drops the ``authenticated`` future while
+    ``subscriptions['authenticated']`` stays — ccxt ``authenticate`` created a new future and never sent login:
+    it waited forever (every following WS order of the session hung). No live future — log in again."""
+    if not hasattr(ex, 'authenticate'):
+        return
+    original = ex.authenticate
+
+    async def authenticate(params={}):
+        url = ex.get_url('users', (params or {}).get('access') or 'private')
+        client = (ex.clients or {}).get(url)
+        if client is not None and 'authenticated' in client.subscriptions and 'authenticated' not in client.futures:
+            del client.subscriptions['authenticated']
+        return await original(params)
+
+    ex.authenticate = authenticate
+
+
 def apply(exchange: Any) -> None:
     """ccxt okx instance patches (repeated call is a no-op)."""
     if getattr(exchange, '_bytx_okx_fixes', False):
@@ -292,3 +400,7 @@ def apply(exchange: Any) -> None:
     _patch_ws_notice(exchange)
     _patch_ws_order_trade_fee(exchange)
     _patch_ws_trade_inst_id_code(exchange)
+    _patch_ws_port(exchange)
+    _patch_ws_own_inst_type(exchange)
+    _patch_ws_foreign_inst(exchange)
+    _patch_ws_relogin(exchange)

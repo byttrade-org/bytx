@@ -73,17 +73,19 @@ def attached_sl(ccxt_id: str) -> tuple[bool, Optional[str], bool, str]:
     return bool(ok), url, bool(verified), str(note)
 
 
-def tp_sl_cancel_on_flat(ccxt_id: str) -> tuple[Optional[bool], Optional[str], bool, str]:
+def tp_sl_cancel_on_flat(ccxt_id: str, whole: bool = False) -> tuple[Optional[bool], Optional[str], bool, str]:
     """Whether the exchange itself cancels the remaining TP/SL once the position is flat (closed by any order),
     ``exchanges/<exchange>/tp_sl.py`` ``CANCEL_ON_FLAT``: (cancels, docs URL, verified, note). True — Bybit, OKX,
     BingX, Bitget, BloFin, Gate, Hyperliquid; False — Binance: after :meth:`~bytx.Exchange.close_position` or one leg
     firing the other stays and, being reduce-only, closes the next position on that side — cancel it
     (:meth:`~bytx.Exchange.flatten`, :meth:`~bytx.Exchange.cancel_tp_sl`, ``recover()``). None — unknown (KuCoin, MEXC,
-    HTX, unknown exchange)."""
+    HTX, unknown exchange). ``whole=True`` — whole-position TP/SL (``set_tp_sl(whole=True)``, Binance closePosition —
+    cancelled by the exchange: True)."""
     module = _MODULES.get(ccxt_id)
     if module is None:
         return None, None, False, 'no data'
-    cancels, url, verified, note = importlib.import_module(f'{__name__}.{module}.tp_sl').CANCEL_ON_FLAT
+    mod = importlib.import_module(f'{__name__}.{module}.tp_sl')
+    cancels, url, verified, note = getattr(mod, 'CANCEL_ON_FLAT_WHOLE', mod.CANCEL_ON_FLAT) if whole else mod.CANCEL_ON_FLAT
     return cancels, url, bool(verified), str(note)
 
 

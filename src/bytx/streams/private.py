@@ -58,7 +58,7 @@ def orders(hub: Any) -> FeedSpec:
             return ex.watch_orders()
 
     def conv(raw: Any, feed: Feed) -> list:
-        return [exchange._order(o) for o in _logical_cids(ex, raw)]
+        return [_ws_fee(exchange._order(o)) for o in _logical_cids(ex, raw) if _own(exchange, o)]
 
     return FeedSpec(kind='orders', key=('orders',), symbol=None, watch=watch, convert=conv,
                     policy='queue', timestamp=_order_ts, close=getattr(watch, 'close', None))
@@ -150,7 +150,7 @@ def trigger_orders(hub: Any) -> FeedSpec:
         for o in _logical_cids(ex, raw):
             symbol = o.get('symbol')
             info = o.get('info')
-            if not symbol or not isinstance(info, dict):
+            if not symbol or not isinstance(info, dict) or not _own(exchange, o):
                 continue
             t = ws_parse(info, symbol, exchange._market_or_none(symbol))
             if t is not None:
@@ -170,9 +170,34 @@ def fills(hub: Any) -> FeedSpec:
         return ex.watch_my_trades()
 
     def conv(raw: Any, feed: Feed) -> list:
-        return [convert.fill(t, exchange._market_or_none(t.get('symbol')), ex.id) for t in _logical_cids(ex, raw)]
+        return [_ws_fee(convert.fill(t, exchange._market_or_none(t.get('symbol')), ex.id))
+                for t in _logical_cids(ex, raw) if _own(exchange, t)]
 
     return FeedSpec(kind='fills', key=('fills',), symbol=None, watch=watch, convert=conv, policy='queue')
+
+
+def _own(exchange: Any, event: Any) -> bool:
+    """The event belongs to a market of the session's type. One account for spot and perps (Hyperliquid
+    orderUpdates/userFills have no type filter; OKX/Bybit spot clients load markets of all types): an order of another
+    type of the same key must not reach the session's stream. A symbol outside the markets passes through (the market
+    may have been listed after loading)."""
+    markets = getattr(exchange._ex, 'markets', None) or {}
+    market = markets.get(event.get('symbol')) if isinstance(event, dict) else None
+    return market is None or exchange._fits(market)
+
+
+def _ws_fee(event: Any) -> Any:
+    """No fee amount in the WS event — the ``fee_unknown`` flag (read it via REST ``my_trades(order_id=…)``).
+
+    Per the exchange docs WS has no amount: KuCoin — spot ``/spotMarket/tradeOrders(V2)`` and futures
+    ``/contractMarket/tradeOrders`` (kucoin-universal-sdk spec/ws, no fee fields; ccxt puts the quote currency into
+    the trade without an amount — the currency is dropped), Hyperliquid ``orderUpdates`` (WsOrder has no fee; the
+    amount is in ``userFills``). MEXC futures have the amount (push.personal.order ``takerFee`` + ``makerFee``,
+    push.personal.order.deal ``fee``), MEXC spot over WS is NotSupported (protobuf)."""
+    if event.fee is None and getattr(event, 'filled', True):   # an Order without a fill has no fee; a Fill always
+        event.fee_unknown = True
+        event.fee_currency = None
+    return event
 
 
 def positions(hub: Any, symbol: Optional[str] = None) -> FeedSpec:
@@ -193,6 +218,8 @@ def positions(hub: Any, symbol: Optional[str] = None) -> FeedSpec:
         rows = raw if isinstance(raw, list) else [raw] if raw else []
         result = []
         for p in rows:
+            if not _own(exchange, p):
+                continue
             result.extend(positions_or_flat(p, exchange._market_or_none(p.get('symbol'))))
         return result
 

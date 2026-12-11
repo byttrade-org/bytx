@@ -7,7 +7,12 @@ than or equal to Trigger.Price … 2: … less than or equal»; ``order_type`` c
 close-short-position (whole position; ``initial.close`` = true in single mode, size 0) or
 plan-close-long-position / plan-close-short-position (partial: size < 0 for long, > 0 for short);
 ``initial.price`` «Set to 0 to use market price», ``tif`` — «market orders currently only support ioc».
-price_orders have no user id (``initial.text`` — «The source of the order»).
+price_orders have no user id (``initial.text`` — «The source of the order»; live Gate 2026-12-04: ``text`` «t-…» is
+accepted, but the response and GET return «api»). Our own protection is identified by the ``id`` from the create response.
+Dual mode (FuturesInitialOrder): whole position — size 0 + ``auto_size`` close_long / close_short, ``close`` is not set
+(live Gate 2026-12-04: close=true → 1018 AUTO_INVALID_PARAM_CLOSE «the value of isclose in dual mode cannot be
+true»); partial — as in single (signed size, reduce_only). A second close-*-position with the same rule is rejected
+with 1039 AUTO_USER_EXIST_POSITION_ORDER.
 """
 from __future__ import annotations
 
@@ -49,3 +54,25 @@ def state(info: dict) -> Optional[str]:
 
 # FuturesPriceTriggeredOrder: «trade_id — ID of the order created after trigger» (0 before triggering).
 FILL_ORDER_ID = ('trade_id',)
+
+
+# FuturesAccount: «position_mode: single - one-way, dual - dual-side, split - sub-positions (in_dual_mode is
+# deprecated)» — https://github.com/gateio/gateapi-python/blob/master/docs/FuturesAccount.md
+ACCOUNT_DOC = 'https://github.com/gateio/gateapi-python/blob/master/docs/FuturesAccount.md'
+
+
+async def position_mode(ex, settle: str = 'usdt') -> str:
+    """Account position mode: GET /futures/{settle}/accounts → single | dual | split."""
+    acc = await ex._call(ex._ex.privateFuturesGetSettleAccounts, {'settle': settle})
+    acc = acc if isinstance(acc, dict) else {}
+    mode = str(acc.get('position_mode') or '').lower()
+    if mode:
+        return mode
+    return 'dual' if acc.get('in_dual_mode') in (True, 'true') else 'single'
+
+
+def mode_mismatch(error: BaseException) -> bool:
+    """Gate rejection due to the position mode (the account was switched outside the process), e.g. «the value of
+    isclose in dual mode cannot be true» — the cached mode is stale."""
+    text = str(error).lower()
+    return 'auto_invalid_param_close' in text or 'dual mode' in text or 'single mode' in text

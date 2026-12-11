@@ -54,6 +54,7 @@ from bytx.errors import (
     NotSupported,
     OrderNotFound,
     OrderStatusUnknown,
+    PositionAlreadyClosed,
     ProtectionNotPlaced,
     RateLimited,
     RequestTimeout,
@@ -154,6 +155,8 @@ class _Ctx:
     ref_price: Optional[float] = None
     # caller's client_id by kind ('take_profit' / 'stop_loss')
     explicit: dict = field(default_factory=dict)
+    # Binance: whole position — closePosition=true without quantity (set_tp_sl(whole=True))
+    whole: bool = False
 
     @property
     def c(self) -> Any:
@@ -255,11 +258,28 @@ async def set_tp_sl(ex: 'Exchange', symbol: str, *, take_profit: Optional[float]
                     take_profit_client_id: Optional[str] = None,
                     stop_loss_client_id: Optional[str] = None,
                     contracts: Optional[float] = None, position_side: Optional[PositionSide] = None,
-                    pair_client_id: Optional[str] = None) -> list[TpSlOrder]:
+                    pair_client_id: Optional[str] = None, whole: bool = False) -> list[TpSlOrder]:
     """Places reduce-only TP and/or SL on the current position. See :meth:`Exchange.set_tp_sl`.
 
     ``pair_client_id`` — internal (modify_tp_sl): id of a TP+SL pair as one OKX algo order.
     """
+    try:
+        ctx, impl = await _tp_sl_ctx(ex, symbol, take_profit=take_profit, stop_loss=stop_loss, side=side, size=size,
+                                     trigger_by=trigger_by, take_profit_client_id=take_profit_client_id,
+                                     stop_loss_client_id=stop_loss_client_id, contracts=contracts,
+                                     position_side=position_side, pair_client_id=pair_client_id, whole=whole)
+    except BytxError as e:
+        e.not_sent = True  # before _place the TP/SL order has not been sent: a retry is safe
+        raise
+    return await _place(ctx, impl, take_profit, stop_loss, strict=False)
+
+
+async def _tp_sl_ctx(ex: 'Exchange', symbol: str, *, take_profit: Optional[float], stop_loss: Optional[float],
+                     side: Optional[PositionSide], size: Optional[float], trigger_by: Optional[TriggerBy],
+                     take_profit_client_id: Optional[str], stop_loss_client_id: Optional[str],
+                     contracts: Optional[float], position_side: Optional[PositionSide],
+                     pair_client_id: Optional[str], whole: bool) -> tuple[_Ctx, Any]:
+    """set_tp_sl checks and context — everything before the first placement request."""
     if position_side is not None:
         if position_side not in ('long', 'short'):
             raise ConfigError(f"position_side: 'long' or 'short', not {position_side!r} ({symbol})",
@@ -273,6 +293,11 @@ async def set_tp_sl(ex: 'Exchange', symbol: str, *, take_profit: Optional[float]
     if take_profit is None and stop_loss is None:
         raise ConfigError(f'take_profit and/or stop_loss is required ({symbol})', exchange=ex.name,
                           details={'symbol': symbol})
+    if whole and (size is not None or contracts is not None):
+        raise ConfigError(f'whole=True covers the whole position, without size / contracts ({symbol})',
+                          exchange=ex.name, details={'symbol': symbol})
+    if whole and ex._ex.id != 'binance':
+        raise NotSupported('whole=True (closePosition) — Binance USDⓈ-M only', exchange=ex.name)
     explicit = _explicit_client_ids(ex, take_profit, stop_loss, take_profit_client_id, stop_loss_client_id)
     if pair_client_id is not None:
         check_client_id(ex._ex, pair_client_id, ex.market_type, strict=getattr(ex, 'client_id_strict', False))
@@ -287,7 +312,15 @@ async def set_tp_sl(ex: 'Exchange', symbol: str, *, take_profit: Optional[float]
         raise NotSupported('position TP/SL is for derivatives only', exchange=ex.name)
     s = ex.symbol(symbol)
     m = to_market(ex._ex.market(s), ex._ex.id)
-    if position_side is not None and (size is not None or contracts is not None):
+    if whole and (side or position_side) is not None:
+        # Binance closePosition with a given side: the position is not read (REST positionRisk took 2-18 s on demo);
+        # an empty side is rejected by the exchange (-4509 -> PositionAlreadyClosed), no amount is needed
+        if (side or position_side) not in ('long', 'short'):
+            raise ConfigError(f"side: 'long' or 'short' (position side), not {side!r} ({s})",
+                              exchange=ex.name, details={'symbol': s, 'side': side})
+        pos_side = cast(str, side or position_side)
+        pos_contracts, pos_margin = 0.0, None
+    elif position_side is not None and (size is not None or contracts is not None):
         # side and size come from the caller — the position is not read (multi-level TP
         # without races or extra requests). Size is not checked against the position: staying within it is enforced
         # by the exchange's reduce-only / positionSide; Bybit is placed in Partial mode (own size)
@@ -324,11 +357,11 @@ async def set_tp_sl(ex: 'Exchange', symbol: str, *, take_profit: Optional[float]
     hedge = await ex.is_hedge_mode(s)
     assert contracts is not None
     ctx = _Ctx(ex, s, m, pos_side, contracts, partial, hedge, trigger_by,
-               (margin or 'cross').lower(), explicit=explicit)
+               (margin or 'cross').lower(), explicit=explicit, whole=whole)
     impl = _SETTERS.get(ex._ex.id)
     if impl is None:
         raise NotSupported('TP/SL is not supported', exchange=ex.name)
-    return await _place(ctx, impl, take_profit, stop_loss, strict=False)
+    return ctx, impl
 
 
 async def place_tp_sl(ex: 'Exchange', symbol: str, kind: str, trigger: float, *,
@@ -498,7 +531,9 @@ def _binance_algo_order(data: dict, symbol: str, market: Optional[Market], *,
         price=None, average=None, size=None if qty is None else qty * cs, filled=None, remaining=None,
         reduce_only=True if reduce_only is None else bool(reduce_only), post_only=None,
         time_in_force=None, trigger_price=trigger, fee=None, fee_currency=None,
-        timestamp=data.get('createTime') or data.get('updateTime'), raw=data, contracts=qty,
+        # ccxt returns createTime of the algoOrder response as a string — TpSlOrder.timestamp is int, ms
+        timestamp=int(convert._f(data.get('createTime') or data.get('updateTime')) or 0) or None, raw=data,
+        contracts=qty,
         kind=kind, position_side=_position_side_of(data, side),
         take_profit=trigger if kind == 'take_profit' else None,
         stop_loss=trigger if kind == 'stop_loss' else None,
@@ -510,6 +545,8 @@ async def _set_binance(ctx: _Ctx, take_profit: Optional[float],
     if ctx.hedge:
         # hedge: positionSide scopes the position; Binance rejects reduceOnly (-1106)
         scope: dict = {'positionSide': 'LONG' if ctx.position_side == 'long' else 'SHORT'}
+    elif ctx.whole:
+        scope = {}   # New Algo Order: closePosition «cannot be used with quantity / reduceOnly»
     else:
         # one-way: without reduceOnly excess size would open an opposite position
         scope = {'reduceOnly': True}
@@ -524,14 +561,22 @@ async def _set_binance(ctx: _Ctx, take_profit: Optional[float],
             'side': ctx.close_side.upper(),
             'type': kind,
             'triggerPrice': ctx.price(trigger),
-            'quantity': ctx.amount(),
+            **({'closePosition': 'true'} if ctx.whole else {'quantity': ctx.amount()}),
             'workingType': _BINANCE_WORKING_TYPE[ctx.trigger_by],
             **scope,
         }
         if _BINANCE_ALGO_CID_RE.fullmatch(cid):
             req['clientAlgoId'] = cid  # the transport adds the broker prefix
         await ctx.pre_submit(_BINANCE_TP_SL_TYPES[kind], req.get('clientAlgoId'), trigger, req)
-        resp = await ctx.ex._call(_binance_algo_create, ctx.c, req, safe=False)
+        try:
+            resp = await ctx.ex._call(_binance_algo_create, ctx.c, req, safe=False)
+        except BytxError as e:
+            if not ctx.whole or e.code not in ('-4130', '-4509'):
+                raise
+            existing = await _binance_whole_rejected(ctx, _BINANCE_TP_SL_TYPES[kind], e)
+            ctx.ex._binance_algo_ids.add(existing.id)
+            result.append(existing)
+            continue
         merged = {**req, **(resp if isinstance(resp, dict) else {})}
         merged.setdefault('orderType', kind)
         order = _binance_algo_order(merged, ctx.symbol, ctx.market)
@@ -542,6 +587,23 @@ async def _set_binance(ctx: _Ctx, take_profit: Optional[float],
             result.append(order)
     return result
 
+
+
+async def _binance_whole_rejected(ctx: _Ctx, kind: str, e: BytxError) -> TpSlOrder:
+    """closePosition rejected (demo 2026-12-10): -4130 «An open stop or take profit order with GTE and closePosition
+    in the direction is existing» — the same kind already sits on the side: return it (the exchange keeps one SL and
+    one TP closePosition per side), do not place a second one; -4509 «TIF GTE can only be used with open positions»
+    — the side is empty: PositionAlreadyClosed."""
+    if e.code == '-4130':
+        for o in await tp_sl_orders(ctx.ex, ctx.symbol, cast(PositionSide, ctx.position_side)):
+            if o.kind == kind and _binance_close_position(o) and o.id:
+                return o
+    raise PositionAlreadyClosed(
+        f'{ctx.symbol} {ctx.position_side}: no position — a whole-position TP/SL (closePosition) can only be placed '
+        f'on an open side' if e.code == '-4509' else
+        f'{ctx.symbol} {ctx.position_side}: the exchange reports a whole-position {kind} already exists (-4130), but '
+        f'none is among the open ones — retry', exchange=ctx.ex.name, code=e.code,
+        details={'symbol': ctx.symbol, 'side': ctx.position_side, 'kind': kind}) from e
 
 # ─── Bybit: position trading-stop ───────────────────────────────────────────
 
@@ -892,34 +954,48 @@ async def _set_bitget(ctx: _Ctx, take_profit: Optional[float],
 
 async def _set_gate(ctx: _Ctx, take_profit: Optional[float],
                     stop_loss: Optional[float]) -> list[TpSlOrder]:
-    """POST /futures/usdt/price_orders (FuturesPriceTriggeredOrder): whole position in single mode —
-    close-<side>-position, initial.close=true, size 0; partial — plan-close-<side>-position, size signed as
-    the close, reduce_only. Price 0 + tif ioc — market execution. rule 1 (≥) / 2 (≤) by side.
-    price_orders have no user id — has_client_id=False (like Bybit trading-stop)."""
-    from bytx.exchanges.gate.tp_sl import PRICE_TYPES
-    if ctx.hedge:
-        raise NotSupported('gate: dual mode is not supported in the SDK — TP/SL only in single mode', exchange=ctx.ex.name)
+    """POST /futures/usdt/price_orders (FuturesPriceTriggeredOrder): whole position — close-<side>-position, size 0:
+    single — initial.close=true, dual — auto_size close_long / close_short («Dual position mode full closing (size=0):
+    auto_size must be set»; close in dual is rejected with «isclose in dual mode cannot be true»); partial —
+    plan-close-<side>-position, size signed as the close, reduce_only, no close/auto_size in both modes.
+    Price 0 + tif ioc — market execution. rule 1 (≥) / 2 (≤) by side. Mode — ctx.hedge (is_hedge_mode reads the
+    account's position_mode); a mode rejection (1018 — explicit, no order) re-reads the mode and sends the leg again,
+    once (a timeout is not retried — reconciliation in _place). price_orders have no user id —
+    has_client_id=False, identified by id."""
+    from bytx.exchanges.gate.tp_sl import PRICE_TYPES, mode_mismatch
     long = ctx.position_side == 'long'
     side = 'long' if long else 'short'
     settle = str((ctx.market.raw or {}).get('settleId') or 'usdt').lower()
     result = ctx.placed
-    for kind, trigger in (('stop_loss', stop_loss), ('take_profit', take_profit)):
-        if trigger is None:
-            continue
-        rises = (kind == 'take_profit') == long          # TP long / SL short — the price rises to the trigger
+
+    def request(trigger: float, rises: bool) -> dict:
         initial: dict = {'contract': ctx.market.id, 'price': '0', 'tif': 'ioc'}
         if ctx.partial:
             contracts = int(round(float(ctx.amount())))
             initial.update(size=-contracts if long else contracts, reduce_only=True)
-            order_type = f'plan-close-{side}-position'
+        elif ctx.hedge:
+            initial.update(size=0, auto_size=f'close_{side}')
         else:
             initial.update(size=0, close=True)
-            order_type = f'close-{side}-position'
-        req = {'settle': settle, 'initial': initial, 'order_type': order_type,
-               'trigger': {'strategy_type': 0, 'price_type': PRICE_TYPES[ctx.trigger_by],
-                           'price': ctx.price(trigger), 'rule': 1 if rises else 2}}
+        return {'settle': settle, 'initial': initial,
+                'order_type': f'plan-close-{side}-position' if ctx.partial else f'close-{side}-position',
+                'trigger': {'strategy_type': 0, 'price_type': PRICE_TYPES[ctx.trigger_by],
+                            'price': ctx.price(trigger), 'rule': 1 if rises else 2}}
+
+    for kind, trigger in (('stop_loss', stop_loss), ('take_profit', take_profit)):
+        if trigger is None:
+            continue
+        rises = (kind == 'take_profit') == long          # TP long / SL short — the price rises to the trigger
+        req = request(trigger, rises)
         await ctx.pre_submit(kind, None, trigger, req)
-        resp = await ctx.ex._call(ctx.c.privateFuturesPostSettlePriceOrders, req, safe=False)
+        try:
+            resp = await ctx.ex._call(ctx.c.privateFuturesPostSettlePriceOrders, req, safe=False)
+        except BytxError as e:
+            if not mode_mismatch(e):
+                raise
+            ctx.hedge = await ctx.ex.is_hedge_mode(ctx.symbol, refresh=True)   # the account was switched outside the process
+            req = request(trigger, rises)
+            resp = await ctx.ex._call(ctx.c.privateFuturesPostSettlePriceOrders, req, safe=False)
         data = resp if isinstance(resp, dict) else {}
         t = float(req['trigger']['price'])
         result.append(_minimal(ctx, kind, t, id=str(data.get('id') or ''), client_id=None, raw=data,
