@@ -73,7 +73,8 @@ def _close(r: dict) -> tuple[Optional[float], Optional[bool]]:
 
 
 async def income(ex: Any, since: int, until: int, *, symbols: Optional[list] = None,
-                 positions: Any = None) -> IncomeResult:
+                 positions: Any = None, filters: Optional[dict] = None) -> IncomeResult:
+    """``filters`` — request filters from the docs (``type``, ``category``, ``baseCoin``): see :func:`funding`."""
     result = IncomeResult()
     seen: set = set()
     start = since
@@ -82,7 +83,8 @@ async def income(ex: Any, since: int, until: int, *, symbols: Optional[list] = N
         pages = Pages('bybit transaction-log (7-day window)')
         cursor = None
         while pages.next(result):
-            params: dict = {'accountType': 'UNIFIED', 'startTime': start, 'endTime': end, 'limit': LIMIT}
+            params: dict = {'accountType': 'UNIFIED', 'startTime': start, 'endTime': end, 'limit': LIMIT,
+                            **(filters or {})}
             if cursor:
                 params['cursor'] = cursor
             response = await ex._call(ex.ccxt.privateGetV5AccountTransactionLog, params)
@@ -98,3 +100,13 @@ async def income(ex: Any, since: int, until: int, *, symbols: Optional[list] = N
         start = end + 1
     check_depth(result, since, HISTORY_DAYS, 'bybit transaction-log')
     return result
+
+
+async def funding(ex: Any, since: int, until: int, symbol: str) -> IncomeResult:
+    """Funding of one symbol — only ``type=SETTLEMENT`` rows (enum «Type»: «USDT Perp funding settlement, and USDC
+    Perp funding settlement + USDC 8-hour session settlement») of its ``category`` and ``baseCoin`` (transaction-log
+    parameters). Before: the whole account log — 86 pages / 61 s for 30 days on a shared demo account."""
+    m = ex.ccxt.market(symbol)
+    filters = {'type': 'SETTLEMENT', 'category': 'inverse' if m.get('inverse') else 'linear',
+               'baseCoin': str(m.get('baseId') or m.get('base')).upper()}
+    return await income(ex, since, until, symbols=[symbol], filters=filters)

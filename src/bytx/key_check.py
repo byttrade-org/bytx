@@ -114,7 +114,7 @@ async def check_key(ex: 'Exchange', *, withdraw: WithdrawPolicy = 'reject') -> K
         raise ConfigError(f"withdraw: 'reject' | 'warn' | 'allow', not {withdraw!r}", exchange=ex.name)
     if getattr(ex, 'is_paper', False):
         raise ConfigError('check_key: paper account has no exchange key', exchange=ex.name)
-    await ex.connect()
+    await ex.connect(markets=False)   # key endpoints need no markets (Binance demo: the full list takes 30–250 s)
     info: KeyInfo = await exchange_module(ex, 'api_key').key_info(ex)
     await fill_position_mode(ex, info)
     return apply_policy(info, withdraw)
@@ -123,7 +123,7 @@ async def check_key(ex: 'Exchange', *, withdraw: WithdrawPolicy = 'reject') -> K
 async def account_uid(ex: 'Exchange') -> str:
     """Exchange account UID (Hyperliquid — wallet address). Not provided by the exchange — :class:`ConfigError`."""
     from bytx.portfolio import exchange_module
-    await ex.connect()
+    await ex.connect(markets=False)   # key endpoints need no markets (Binance demo: the full list takes 30–250 s)
     uid = await exchange_module(ex, 'api_key').account_uid(ex)
     if not uid:
         raise ConfigError('exchange did not return the account UID', exchange=ex.name)

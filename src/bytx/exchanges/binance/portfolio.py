@@ -45,14 +45,15 @@ def parse_rows(result: IncomeResult, seen: set, rows: list, since: int, until: i
 
 
 async def income(ex: Any, since: int, until: int, *, symbols: Optional[list] = None,
-                 positions: Any = None) -> IncomeResult:
+                 positions: Any = None, filters: Optional[dict] = None) -> IncomeResult:
+    """``filters`` — request parameters from the docs (``symbol``, ``incomeType``): see :func:`funding`."""
     result = IncomeResult()
     seen: set = set()
     pages = Pages('binance income')
     start = since
     while pages.next(result):
         rows = await ex._call(ex.ccxt.fapiPrivateGetIncome,
-                              {'startTime': start, 'endTime': until, 'limit': LIMIT}) or []
+                              {'startTime': start, 'endTime': until, 'limit': LIMIT, **(filters or {})}) or []
         parse_rows(result, seen, rows, since, until)
         if len(rows) < LIMIT:
             break
@@ -63,3 +64,10 @@ async def income(ex: Any, since: int, until: int, *, symbols: Optional[list] = N
         start = last   # same-ms records at the page boundary are refetched, duplicates dropped by tranId
     check_depth(result, since, HISTORY_DAYS, 'binance income')
     return result
+
+
+async def funding(ex: Any, since: int, until: int, symbol: str) -> IncomeResult:
+    """Funding of one symbol — ``symbol`` + ``incomeType=FUNDING_FEE`` (Get Income History parameters): usually one page
+    instead of the whole account log (36 s on demo before)."""
+    filters = {'symbol': ex.ccxt.market(symbol)['id'], 'incomeType': 'FUNDING_FEE'}
+    return await income(ex, since, until, symbols=[symbol], filters=filters)

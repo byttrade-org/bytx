@@ -147,11 +147,11 @@ class PaperExchange(Exchange):
         mode = 'replay' if self.replay_mode else 'live'
         return f'<PaperExchange {self.name} {self.market_type} {mode}>'
 
-    async def connect(self) -> 'PaperExchange':
+    async def connect(self, *, markets: bool = True) -> 'PaperExchange':
         if self.replay_mode:
             self._connected = True   # markets come from the recording, no network
             return self
-        await super().connect()
+        await super().connect(markets=markets)
         return self
 
     async def close(self) -> None:

@@ -4,11 +4,15 @@ Source — the «Error Code» section https://www.okx.com/docs-v5/en/#error-code
 2026-10-25, fixture ``tests/ground_truth/okx/error_codes.json``). The placement code arrives
 in ``sCode`` of a ``data[]`` element (the top-level ``code`` is then ``1``).
 """
+import re
+
 DOCS = 'https://www.okx.com/docs-v5/en/#error-code'
 
 # 51149 «Order timed out … (does not mean that the request was successful or failed, please
-# check the request result)»; 50004 «API endpoint request timeout. (does not mean …)»
-UNKNOWN_OUTCOME = frozenset({'51149', '50004'})
+# check the request result)»; 50004 «API endpoint request timeout. (does not mean …)»;
+# 51784 «Client order ID is being processed» — «an in-flight duplicate returns 51784» (verified 2026-12-12):
+# the first request with the same clOrdId is still in progress — the order may appear, reconcile by client_id only
+UNKNOWN_OUTCOME = frozenset({'51149', '50004', '51784'})
 UNKNOWN_OUTCOME_UNDOCUMENTED: frozenset = frozenset()
 # 51016 «Client order ID already exists.»
 DUPLICATE_CLIENT_ID = frozenset({'51016'})
@@ -41,3 +45,16 @@ ORDER_NOT_OPEN = frozenset({'51400', '51401', '51402', '51603'})
 # order rate limit for this account.» — rejected before the engine, retry later: RateLimited. ccxt parses the whole
 # response itself (RateLimitExceeded), but not a batch item code (sCode): refined by this table (outcome.refine).
 RATE_LIMITED = frozenset({'50011', '50061'})
+
+# Placement closed by the exchange for this account (Error Code, verified 2026-12-08), unknown to ccxt 4.4.65–4.4.85 (bare
+# ExchangeError): 51155 «Trading of this pair or contract is restricted due to local compliance requirements.»
+# (regional pair restriction), 50028 «Unable to place the order. Please contact the customer service for details.»,
+# 50029 «… triggered OKX risk control and is temporarily restricted from conducting transactions.» — NotSupported,
+# a retry won't help
+TRADING_UNAVAILABLE = frozenset({'51155', '50028', '50029'})
+
+# A data[] element of a placement response with no order: empty ordId with sCode != 0 (Place order: «sCode … 0 means
+# success»; Error Code: only 51149 and 50004 «do not mean success or failure» — they are in UNKNOWN_OUTCOME and are
+# checked first). The engine did not accept the order — an explicit rejection carrying the exchange's sCode/sMsg
+# (outcome.refine → InvalidOrder), not an unknown outcome. Timeouts and disconnects never get here: no data[] (NetworkError).
+NOT_PLACED_ELEMENT_RE = re.compile(r'\{[^{}]*\\?"ordId\\?"\s*:\s*\\?"\\?"[^{}]*\}')

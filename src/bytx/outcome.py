@@ -84,6 +84,20 @@ def _text(error: BaseException) -> str:
     return f'{error} {cause}' if cause is not None else str(error)
 
 
+def _not_placed(table: ModuleType, error: BaseException) -> bool:
+    """An exchange response with an «order not created» element and an error code (OKX: empty ordId, sCode != 0),
+    except unknown-outcome and duplicate client_id codes."""
+    pattern = getattr(table, 'NOT_PLACED_ELEMENT_RE', None)
+    if pattern is None:
+        return False
+    skip = table.UNKNOWN_OUTCOME | table.UNKNOWN_OUTCOME_UNDOCUMENTED | table.DUPLICATE_CLIENT_ID
+    for element in pattern.findall(_text(error)):
+        codes = set(exchange_codes(element))
+        if codes and not codes & skip:
+            return True
+    return False
+
+
 def refine(exchange_id: Optional[str], error: BytxError) -> BytxError:
     """Refines the SDK error class by an exchange code that ccxt 4.4.65 did not parse.
 
@@ -142,7 +156,7 @@ def refine(exchange_id: Optional[str], error: BytxError) -> BytxError:
         small = OrderTooSmall(error.message, exchange=error.exchange, code=error.code, details=error.details)
         small.__cause__ = error.__cause__ or error
         return small
-    if type(error) is ExchangeError and codes & getattr(table, 'INVALID_ORDER', frozenset()):
+    if type(error) is ExchangeError and (codes & getattr(table, 'INVALID_ORDER', frozenset()) or _not_placed(table, error)):
         invalid = InvalidOrder(error.message, exchange=error.exchange, code=error.code, details=error.details)
         invalid.__cause__ = error.__cause__ or error
         return invalid

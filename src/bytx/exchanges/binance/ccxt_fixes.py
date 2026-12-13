@@ -536,6 +536,7 @@ def apply(exchange: Any) -> None:
     if getattr(exchange, _APPLIED_ATTR, False):
         return
     if inspect.iscoroutinefunction(exchange.create_order):
+        _slim_spot_exchange_info(exchange)
         _patch_conditional_orders(exchange)
         _patch_futures_ticker_bid_ask(exchange)
     if hasattr(exchange, 'parse_ws_order'):  # ccxt.pro
@@ -552,6 +553,28 @@ def apply(exchange: Any) -> None:
         _use_agg_trades_on_futures(exchange)
         _drop_ws_post_only(exchange)
     setattr(exchange, _APPLIED_ATTR, True)
+
+
+def _slim_spot_exchange_info(ex: Any) -> None:
+    """Spot GET /api/v3/exchangeInfo (markets) without ``permissionSets``: ``showPermissionSets=false``.
+
+    Docs (Spot REST «Exchange information»): ``showPermissionSets`` — «Controls whether the content of the
+    permissionSets field is populated or not», default true; ``symbolStatus`` — only symbols with that tradingStatus,
+    not combinable with ``symbol``/``symbols``. ccxt does not read permissionSets (activeness — by status and the
+    deprecated ``permissions``). Measured 2026-12-07 (gzip): live 337 → 150 KB, 3.8 → 0.7 s; Binance demo serves
+    ~1.5 KB/s — the full list 250+ s, without permissionSets 94 s, plus ``symbolStatus=TRADING`` 54 KB / 26 s. So on
+    demo/testnet (sandboxMode) only trading symbols are loaded; on live — all (history of delisted symbols).
+    """
+    original = ex.publicGetExchangeInfo
+
+    async def publicGetExchangeInfo(params={}):  # noqa: B006, N802 — ccxt signature
+        params = dict(params or {})
+        params.setdefault('showPermissionSets', 'false')
+        if ex.options.get('sandboxMode') and not ({'symbol', 'symbols', 'permissions'} & params.keys()):
+            params.setdefault('symbolStatus', 'TRADING')
+        return await original(params)
+
+    ex.publicGetExchangeInfo = publicGetExchangeInfo
 
 
 def _drop_ws_post_only(ex: Any) -> None:
