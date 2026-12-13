@@ -17,6 +17,9 @@ a new copy while long-lived instances kept the old one — N copies of ~40 MiB (
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
+import os
 import time
 import weakref
 from dataclasses import dataclass, field
@@ -28,6 +31,14 @@ from bytx import sizing
 from bytx.types import Market
 
 DEFAULT_TTL_SEC = 3600.0
+#: request timeout while markets load: the full Binance demo list takes 30–250 s (measured 2026-12-07, gzip), and a
+#: regular request timeout (20 s) cut the load off so it started over from scratch
+LOAD_TIMEOUT_MS = 120_000
+#: on-disk market cache directory (enabled only by this variable): the next process start takes markets from disk at
+#: once and loads fresh ones in the background
+DISK_ENV = 'BYTX_MARKETS_CACHE_DIR'
+#: an older copy is not used (loaded again, as without the cache)
+DISK_MAX_AGE_SEC = 7 * 86400
 
 
 # ccxt attributes filled by set_markets: shared with instances by reference.
@@ -109,7 +120,10 @@ def cache_key(exchange: Any) -> tuple:
 
 
 async def ensure_markets(exchange: Any, *, reload: bool = False, ttl: float = DEFAULT_TTL_SEC) -> None:
-    """Ensures the instance has markets (from the shared cache or a single load)."""
+    """Ensures the instance has markets (from the shared cache, from disk or a single load).
+
+    Disk cache (``$BYTX_MARKETS_CACHE_DIR``): a copy younger than :data:`DISK_MAX_AGE_SEC` is used at once; if it is
+    older than ``ttl``, fresh markets load in the background and go to the holders (non-blocking load)."""
     key = cache_key(exchange)
     entry = fresh_markets(_cache, key, ttl)
     if entry is not None and not reload:
@@ -122,8 +136,98 @@ async def ensure_markets(exchange: Any, *, reload: bool = False, ttl: float = DE
         if not reload and entry is not None:
             share_markets(exchange, entry)
             return
+        if not reload and key not in _cache:
+            age = await _from_disk(exchange, key)
+            if age is not None:
+                if age > ttl:
+                    _spawn(_refresh(exchange, key))
+                return
+        await _load(exchange, key)
+
+
+async def _load(exchange: Any, key: tuple) -> None:
+    """Load from the exchange under :data:`LOAD_TIMEOUT_MS` (only ever raises the timeout) → shared cache and disk."""
+    timeout = getattr(exchange, 'timeout', None)
+    raise_timeout = isinstance(timeout, (int, float)) and timeout < LOAD_TIMEOUT_MS
+    if raise_timeout:
+        exchange.timeout = LOAD_TIMEOUT_MS
+    try:
         await exchange.load_markets(reload=True)
-        publish_markets(_cache, key, exchange)
+    finally:
+        if raise_timeout and exchange.timeout == LOAD_TIMEOUT_MS:
+            exchange.timeout = timeout
+    publish_markets(_cache, key, exchange)
+    path = _disk_path(key)
+    if path is not None:
+        try:
+            await asyncio.to_thread(_disk_save, path, exchange.markets, exchange.currencies)
+        except Exception as e:   # the cache is a speed-up, not a requirement
+            logger.warning('bytx: markets not written to disk {}: {}', path, e)
+
+
+_background: set = set()
+
+
+def _spawn(coro: Any) -> None:
+    task = asyncio.ensure_future(coro)
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+
+
+async def _refresh(exchange: Any, key: tuple) -> None:
+    """Background reload after a disk copy; a failure is logged, work goes on with the copy until the next connect."""
+    try:
+        async with _locks.setdefault(key, asyncio.Lock()):
+            await _load(exchange, key)
+    except Exception as e:
+        logger.warning('bytx: background market load {} failed: {}', key[0], e)
+
+
+def _disk_path(key: tuple) -> Optional[str]:
+    root = os.environ.get(DISK_ENV)
+    if not root:
+        return None
+    import ccxt
+    # the ccxt version is part of the name: another version may parse markets differently
+    digest = hashlib.sha256(repr((key, ccxt.__version__)).encode()).hexdigest()[:16]
+    return os.path.join(os.path.expanduser(root), f'markets-{key[0]}-{digest}.json')
+
+
+def _disk_save(path: str, markets: Any, currencies: Any) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f'{path}.{os.getpid()}.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump({'saved_at': time.time(), 'markets': list((markets or {}).values()), 'currencies': currencies},
+                  f, default=str)
+    os.replace(tmp, path)   # all or nothing: a reader never sees half a file
+
+
+def _disk_read(path: str) -> Optional[dict]:
+    try:
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        logger.warning('bytx: on-disk market cache not read {}: {}', path, e)
+        return None
+    return data if isinstance(data, dict) and data.get('markets') else None
+
+
+async def _from_disk(exchange: Any, key: tuple) -> Optional[float]:
+    """Markets from disk → instance and shared cache; the copy's age in seconds. No copy / older than the max — None."""
+    path = _disk_path(key)
+    if path is None:
+        return None
+    data = await asyncio.to_thread(_disk_read, path)
+    if data is None:
+        return None
+    age = time.time() - float(data.get('saved_at') or 0)
+    if not 0 <= age < DISK_MAX_AGE_SEC:
+        return None
+    exchange.set_markets(data['markets'], data.get('currencies'))
+    publish_markets(_cache, key, exchange)
+    return age
 
 
 def stats() -> dict:

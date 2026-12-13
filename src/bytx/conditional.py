@@ -48,6 +48,16 @@ _MODULES = {'binance': 'binance', 'bybit': 'bybit', 'okx': 'okx', 'bitget': 'bit
 # Key — (module, market, feature). Moved to 'ok' only after a demo run with our own orders.
 STATUS: dict[tuple[str, str, str], str] = {}
 
+#: why the exchange cannot do a feature — per its docs (key as in STATUS); goes into the NotSupported text and :func:`why_not`
+UNSUPPORTED_REASON: dict[tuple[str, str, str], str] = {
+    # V5 Place Order (https://bybit-exchange.github.io/docs/v5/order/create-order): spot has no OCO order —
+    # orderFilter is only Order / tpslOrder («the assets are occupied even before the order is triggered») /
+    # StopOrder, and take-profit/stop-loss are only takeProfit/stopLoss parameters of an opening limit order. Two exit
+    # orders on the same coins are not linked (the second fails on balance) and filling one does not cancel the other
+    ('bybit', 'spot', 'oco'): 'the Bybit V5 API has no spot OCO order: only take-profit/stop-loss attached to an '
+                              'opening limit order (takeProfit/stopLoss), no exit pair where one cancels the other',
+}
+
 
 @dataclass(slots=True)
 class TriggerOrder(Order):
@@ -172,7 +182,8 @@ def _why_not(ex: 'Exchange', feature: str, trigger_by: Optional[str], *,
     status = STATUS.get((_MODULES.get(ex._ex.id, ''), _market_key(ex), feature)) if mod else None
     where = f'{ex.name} {_market_key(ex)}'
     if status is None:
-        return f'{where}: {_FEATURE_NAME[feature]} is not supported by the exchange'
+        reason = UNSUPPORTED_REASON.get((_MODULES.get(ex._ex.id, ''), _market_key(ex), feature))
+        return f'{where}: {_FEATURE_NAME[feature]} is not supported by the exchange' + (f' — {reason}' if reason else '')
     if status == 'unverified':
         ok = getattr(ex, '_conditional_unverified_ok', False) if allow_unverified is None else allow_unverified
         if not ok:
@@ -183,6 +194,12 @@ def _why_not(ex: 'Exchange', feature: str, trigger_by: Optional[str], *,
             return (f'{where}: trigger {trigger_by!r} for {_FEATURE_NAME[feature]} is not supported by the exchange'
                     f' (available: {", ".join(allowed) or "—"})')
     return None
+
+
+def why_not(ex: 'Exchange', feature: str, *, trigger_by: Optional[str] = None,
+            unverified: bool = False) -> Optional[str]:
+    """Why the feature is unavailable on the instance's market (text for a UI), or None if it is available."""
+    return _why_not(ex, feature, trigger_by, allow_unverified=unverified)
 
 
 _FEATURE_NAME = {'stop_entry': 'stop entry', 'trailing': 'trailing', 'oco': 'OCO'}
@@ -481,4 +498,5 @@ def register(name: str, market: str, statuses: dict[str, str]) -> None:
         STATUS[(name, market, feature)] = status
 
 
-__all__ = ['FEATURES', 'TRIGGERS', 'UNVERIFIED', 'Ctx', 'OcoOrder', 'TriggerOrder', 'match', 'supports']
+__all__ = ['FEATURES', 'TRIGGERS', 'UNSUPPORTED_REASON', 'UNVERIFIED', 'Ctx', 'OcoOrder', 'TriggerOrder', 'match',
+           'supports', 'why_not']

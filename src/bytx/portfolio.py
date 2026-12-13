@@ -406,7 +406,9 @@ async def funding_paid(ex: 'Exchange', symbol: str, *, since: Optional[int], unt
     module = exchange_module(ex, 'portfolio')
     out = FundingPaid(symbol=s, since=start, until=end)
     try:
-        result: IncomeResult = await module.income(ex, start, end, symbols=[s], positions=[])
+        fast = getattr(module, 'funding', None)   # exchange-side funding filter by symbol (Bybit, Binance)
+        result: IncomeResult = (await fast(ex, start, end, s) if fast is not None
+                                else await module.income(ex, start, end, symbols=[s], positions=[]))
     except BytxError as e:
         out.incomplete(f'income: {e.message or e}')
         return out

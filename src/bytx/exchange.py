@@ -276,6 +276,7 @@ class Exchange:
         self._leverage: dict[str, float] = {}
         self._margin_checked: dict[str, MarginMode] = {}   # symbol → mode confirmed on the exchange (_MODE_PER_SYMBOL)
         self._connected = False
+        self._warm = False   # time sync and key warm-up (without markets)
         self._close_gen = 0      # bumped on every close(): a connect started before close does not revive background tasks
         # shared per-IP limiter, retries, metrics, time sync (configured by create_exchange)
         self._net = NetLayer(ccxt_exchange, proxy=proxy)
@@ -318,57 +319,64 @@ class Exchange:
     def id(self) -> str:
         return self._ex.id
 
-    async def connect(self) -> 'Exchange':
+    async def connect(self, *, markets: bool = True) -> 'Exchange':
         """Warm-up: markets from the shared cache and time sync. Called lazily.
 
         After :meth:`close` you can connect again: warm-up and background time
         sync restart (``ex.stream`` WS streams stay closed).
         If ``close()`` is called while connect is still running, raises :class:`ConfigError`.
+        ``markets=False`` — warm-up without markets: a key check does not need them, and the full Binance demo market
+        list takes 30–250 s. The next ``connect()`` loads the markets.
         """
         if self._connected:
             return self
         gen = self._close_gen
-        await self._call(ensure_markets, self._ex)
-        self._check_not_closed(gen)
-        # markets from the shared cache, without a single REST request from this instance: ccxt has not called open(), and
-        # asyncio_loop/session are empty. A WS client created in that state gets loop=None:
-        # demo Bybit 2026-10-26: the process's second Exchange received neither pong nor auth reply,
-        # the private stream was silent. open() is idempotent (loop, SSL, aiohttp session)
-        opener = getattr(self._ex, 'open', None)
-        if callable(opener):
-            opener()
-        await self._net_warmup()  # time sync + background resync
-        if self._ex.id == 'hyperliquid':
-            # key is an API wallet: info requests use the main account address (otherwise balance and positions are empty)
-            from bytx.exchanges.hyperliquid.ccxt_fixes import resolve_master_address
-            await resolve_master_address(self._ex)
-        if self._ex.id == 'bybit' and self._ex.apiKey:
-            # account type (UTA): ccxt learns it with two requests (query-api, account/info) on the first trading
-            # call — done during warm-up; if it fails, ccxt retries there as before
-            try:
-                await self._call(self._ex.is_unified_enabled)
-            except BytxError as e:
-                from loguru import logger
-                logger.debug(f'{self.name}: Bybit account type not learned during warm-up: {e.message or e}')
-        if self._ex.id == 'blofin' and self._ex.apiKey:
-            # key type (query-apikey) decides whether brokerId is sent; on failure the type is unknown, brokerId is sent
-            from bytx.exchanges.blofin.api_key import load_key_type
-            await load_key_type(self)
-        if self._ex.id == 'blofin' and self._ex.apiKey and self.market_type != 'spot':   # position mode — futures only
-            from bytx.exchanges.blofin.leverage import position_mode as blofin_position_mode
-            # account mode during warm-up: Multi-Position is remembered and refuses every order (also with hedge
-            # given to create_exchange); reads (balance, positions) work
-            try:
-                hedge = await blofin_position_mode(self)
-                if self._hedge is None:
-                    self._hedge = hedge
-            except ConfigError as e:
-                self._blofin_mode_error = e
-            except BytxError:
-                pass   # not read: is_hedge_mode asks before the order
-        if gen != self._close_gen:
-            await self._net.close()  # close() already ran: do not leave background tasks
+        if markets:
+            await self._call(ensure_markets, self._ex)
             self._check_not_closed(gen)
+        if not self._warm:
+            # markets from the shared cache, without a single REST request from this instance: ccxt has not called open(), and
+            # asyncio_loop/session are empty. A WS client created in that state gets loop=None:
+            # demo Bybit 2026-10-26: the process's second Exchange received neither pong nor auth reply,
+            # the private stream was silent. open() is idempotent (loop, SSL, aiohttp session)
+            opener = getattr(self._ex, 'open', None)
+            if callable(opener):
+                opener()
+            await self._net_warmup()  # time sync + background resync
+            if self._ex.id == 'hyperliquid':
+                # key is an API wallet: info requests use the main account address (otherwise balance and positions are empty)
+                from bytx.exchanges.hyperliquid.ccxt_fixes import resolve_master_address
+                await resolve_master_address(self._ex)
+            if self._ex.id == 'bybit' and self._ex.apiKey:
+                # account type (UTA): ccxt learns it with two requests (query-api, account/info) on the first trading
+                # call — done during warm-up; if it fails, ccxt retries there as before
+                try:
+                    await self._call(self._ex.is_unified_enabled)
+                except BytxError as e:
+                    from loguru import logger
+                    logger.debug(f'{self.name}: Bybit account type not learned during warm-up: {e.message or e}')
+            if self._ex.id == 'blofin' and self._ex.apiKey:
+                # key type (query-apikey) decides whether brokerId is sent; on failure the type is unknown, brokerId is sent
+                from bytx.exchanges.blofin.api_key import load_key_type
+                await load_key_type(self)
+            if self._ex.id == 'blofin' and self._ex.apiKey and self.market_type != 'spot':   # position mode — futures only
+                from bytx.exchanges.blofin.leverage import position_mode as blofin_position_mode
+                # account mode during warm-up: Multi-Position is remembered and refuses every order (also with hedge
+                # given to create_exchange); reads (balance, positions) work
+                try:
+                    hedge = await blofin_position_mode(self)
+                    if self._hedge is None:
+                        self._hedge = hedge
+                except ConfigError as e:
+                    self._blofin_mode_error = e
+                except BytxError:
+                    pass   # not read: is_hedge_mode asks before the order
+            if gen != self._close_gen:
+                await self._net.close()  # close() already ran: do not leave background tasks
+                self._check_not_closed(gen)
+            self._warm = True
+        if not markets:
+            return self
         self._connected = True
         return self
 
@@ -379,6 +387,7 @@ class Exchange:
     async def close(self) -> None:
         """Stops WS streams and background time sync, closes ccxt sessions."""
         self._connected = False   # the next connect() warms up and starts time sync again
+        self._warm = False
         self._close_gen += 1
         if getattr(self, '_streams', None) is not None:  # stop WS streams
             await self._streams.close()
@@ -650,6 +659,23 @@ class Exchange:
         await self.connect()
         s, m = self._deriv_market(symbol)
         return await self._call(deriv.long_short_ratio, self._ex, self._ex.id, s, m['id'], period)
+
+    async def market_series(self, kind: str, symbol: str, timeframe: str = '5m', *, since: Optional[int] = None,
+                            until: Optional[int] = None, limit: Optional[int] = None) -> list:
+        """Public derivatives series by symbol and timeframe (:mod:`bytx.native.series`), ascending time.
+
+        ``kind``: open_interest, long_short_accounts, long_short_top_accounts, long_short_top_positions, taker_volume,
+        mark_price, index_price, premium_index, liquidations. Values — ``SeriesPoint.values`` (keys —
+        ``series.FIELDS[kind]``). What the exchange does not publish, or a timeframe it lacks — NotSupported;
+        exchanges, timeframes and history depth — ``bytx.native.series.support()``. Linear USDT perpetuals.
+        """
+        from bytx.native import series
+        await self.connect()
+        s = self.symbol(symbol)
+        m = self._ex.market(s)
+        if not (m.get('swap') and m.get('linear')):
+            raise NotSupported(f'{s}: linear perpetuals (USDT) only', exchange=self.name)
+        return await self._call(series.market_series, self._ex, self._ex.id, kind, m, timeframe, since, until, limit)
 
     async def server_time(self) -> int:
         self._require('fetchTime')
@@ -1354,7 +1380,8 @@ class Exchange:
             return self._hedge
         if self._ex.id == 'bybit':
             return await self._bybit_hedge_mode(symbol, refresh=refresh)
-        await self.connect()
+        # Binance without a symbol — account-wide USDⓈ-M mode (/fapi/v1/positionSide/dual): no markets needed (key check)
+        await self.connect(markets=bool(symbol) or self._ex.id != 'binance')
         if self._ex.id == 'bitget':
             self._hedge = await self._bitget_hedge_mode(symbol)
             return self._hedge
