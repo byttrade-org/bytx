@@ -159,6 +159,26 @@ The full guide — every method, exchange specifics, errors, recovery after a re
 [Integrations](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.md#integrations-tradingview-telegramdiscord-prometheus-opentelemetry) ·
 [Errors](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.md#errors)
 
+## FAQ
+
+**Is bytx a replacement for ccxt?**
+No. bytx is built on ccxt and adds a trading layer on top: orders sized in the base coin, the same TP/SL and margin calls on every exchange, typed models, reconnecting WebSocket streams. Raw ccxt is still available when you need it.
+
+**Which exchanges are supported?**
+Binance, Bybit, OKX, Bitget, KuCoin, BingX and Hyperliquid, spot and perpetual futures; Gate, MEXC, HTX and BloFin in beta. See [Supported exchanges](#supported-exchanges).
+
+**Why does the same order buy a different amount on OKX?**
+Because OKX sizes perpetuals in contracts (1 BTC contract = 0.01 BTC). In bytx `size=` is always in the base coin, so the same call buys the same amount everywhere. Details: [Sizing orders in coins, not contracts](https://github.com/byttrade-org/bytx/blob/main/docs/guides/sizing-in-coins.md).
+
+**What happens if an order request times out?**
+bytx never retries an order. It looks the order up by `client_id` and returns what it found; `OrderStatusUnknown` means it may have been placed. Details: [Order timeouts without double entries](https://github.com/byttrade-org/bytx/blob/main/docs/guides/order-timeouts.md).
+
+**Can I try it without API keys or money?**
+Yes. Market data needs no keys, `paper=True` trades on the live order book with virtual money, and `demo=True` uses the exchange's demo account or testnet.
+
+**Is bytx open source?**
+The code is public and free to use, including commercially, under the BYTtrade Source-Available License. It is not an OSI open-source license: copying the code into other libraries, modified versions and hosted services are not permitted.
+
 ## Contributing and support
 
 - Found a bug or an exchange quirk bytx gets wrong? [Open a bug report](https://github.com/byttrade-org/bytx/issues/new?template=bug_report.yml) — exchange name, market type and the bytx version help most.
