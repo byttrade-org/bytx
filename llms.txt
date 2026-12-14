@@ -28,6 +28,9 @@ Key facts:
 
 - [Sizing orders in coins, not contracts](https://github.com/byttrade-org/bytx/blob/main/docs/guides/sizing-in-coins.md): why the same order buys different amounts on different exchanges and how bytx fixes it
 - [Order timeouts without double entries](https://github.com/byttrade-org/bytx/blob/main/docs/guides/order-timeouts.md): what to do when an order request times out
+- [A live order book that survives disconnects](https://github.com/byttrade-org/bytx/blob/main/docs/guides/live-order-book.md): reconnects, silence watchdog, gap checks and resync
+- [Position size from the stop](https://github.com/byttrade-org/bytx/blob/main/docs/guides/risk-based-sizing.md): risk-based sizing with fees and slippage, attached or separate stop, rollback
+- [Paper trading on the live order book](https://github.com/byttrade-org/bytx/blob/main/docs/guides/paper-trading.md): book-walking fills, documented fees, deterministic replay
 
 ## Examples
 
