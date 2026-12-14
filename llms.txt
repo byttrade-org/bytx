@@ -1,0 +1,39 @@
+# bytx
+
+> bytx is a typed async Python SDK for crypto exchanges by BYTtrade, built on top of ccxt. One interface for spot and perpetual futures on Binance, Bybit, OKX, Bitget, KuCoin, BingX and Hyperliquid; Gate, MEXC, HTX and BloFin are in beta. Order size is always in the base coin, a timed-out order is looked up by client_id instead of being placed twice, and WebSocket order books reconnect and resync on their own.
+
+Install with `pip install bytx` (extras: `bytx[ws]`, `bytx[fast]`). Python 3.10+. License: BYTtrade Source-Available License (free to use, including commercially; not OSI open source). Not financial advice; trading cryptocurrency carries a risk of loss.
+
+Key facts:
+
+- `create_exchange('<name>', api_key=..., secret=..., demo=True)` returns one client with the same methods on every exchange.
+- `ex.buy('BTC/USDT', notional=100)` buys 100 USDT worth; `size=` is in the base coin, `contracts=` in exchange contracts. Precision and minimums are handled before sending (`OrderTooSmall`, `InvalidOrder`).
+- OKX and Bitget perpetuals need an explicit `margin_mode='cross'` or `'isolated'`; without it the first order raises `ConfigError`.
+- Market data needs no API keys: `create_exchange('okx')`.
+- `paper=True` runs paper trading on the live order book with the real taker fee; `demo=True` uses the exchange's demo account or testnet.
+- Orders are never retried automatically. `errors.OrderStatusUnknown` means the order may have been placed: do not re-place it, call `ex.find_order(e.symbol, e.client_order_id)`.
+- All errors subclass `errors.BytxError` and carry a `.retryable` flag; API keys never appear in error text or logs.
+- `ex.set_tp_sl(symbol, take_profit=, stop_loss=)` works the same on every exchange.
+- `ex.stream.order_book(symbol, depth=20)` is an async iterator that survives disconnects.
+- `ex.open_position(symbol, 'long', risk_usdt=50, stop=58_000)` sizes a position from the stop distance.
+- `ex.algos` has `twap`, `chase`, `iceberg`, `bracket`, `trailing_stop` and a slippage-capped `market`.
+
+## Docs
+
+- [README](https://github.com/byttrade-org/bytx/blob/main/README.md): quick start, supported exchanges, why bytx
+- [Full guide](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.md): every method, exchange specifics, errors, restart recovery
+- [Guide in Russian](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.ru.md)
+
+## Guides
+
+- [Sizing orders in coins, not contracts](https://github.com/byttrade-org/bytx/blob/main/docs/guides/sizing-in-coins.md): why the same order buys different amounts on different exchanges and how bytx fixes it
+- [Order timeouts without double entries](https://github.com/byttrade-org/bytx/blob/main/docs/guides/order-timeouts.md): what to do when an order request times out
+
+## Examples
+
+- [examples/](https://github.com/byttrade-org/bytx/tree/main/examples): market data, SMA backtest, arbitrage scanner, grid bot, DCA, Telegram alerts, scalper, multi-account, strategy with restart recovery
+
+## Optional
+
+- [PyPI](https://pypi.org/project/bytx/)
+- [No-code bots and backtests by BYTtrade](https://byttrade.com)
