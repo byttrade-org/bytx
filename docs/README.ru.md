@@ -4,7 +4,7 @@
 
 [![PyPI](https://img.shields.io/pypi/v/bytx)](https://pypi.org/project/bytx/)
 [![Python](https://img.shields.io/pypi/pyversions/bytx)](https://pypi.org/project/bytx/)
-[![License](https://img.shields.io/badge/license-source--available-blue)](https://github.com/byttrade-org/bytx/blob/main/LICENSE)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue)](https://github.com/byttrade-org/bytx/blob/main/LICENSE)
 
 Типизированный **асинхронный** Python SDK для криптобирж. Единый интерфейс для спота и бессрочных фьючерсов
 на Binance, Bybit, OKX, BingX, Hyperliquid, KuCoin, Bitget; в бете: Gate, MEXC, HTX, BloFin (спот и фьючерсы USDT-M).
@@ -164,9 +164,20 @@ async with bytx.create_exchange('okx', api_key=key, secret=secret, password=pass
 
 Если bytx избавил вас от ручного пересчёта контрактов, ⭐ поможет другим разработчикам его найти.
 
+## Как bytx зарабатывает
+
+bytx бесплатен. BYTtrade зарабатывает на партнёрских программах бирж: на поддерживаемых биржах SDK передаёт вместе
+с вашими ордерами брокерские и партнёрские идентификаторы BYTtrade, и биржа делится с BYTtrade частью своей
+стандартной комиссии. Ваши комиссии остаются стандартными комиссиями биржи. На Hyperliquid builder fee 0,03%
+добавляется, только если вы сами одобрили его в Hyperliquid; без одобрения ордера проходят без него.
+
+Чтобы всё это отключить, задайте `BYTX_BROKER_MODE=off`.
+
+Нужно больше, чем SDK? На [byttrade.com](https://byttrade.com) есть кэшбэк комиссий, ноукод-боты, сканер спредов,
+корзина MCP для Claude и Cursor и симулятор стратегий.
+
 ## Лицензия
 
-Бесплатное использование по [BYTtrade Source-Available License](https://github.com/byttrade-org/bytx/blob/main/LICENSE),
-в том числе коммерческое; копировать код в другие библиотеки, публиковать изменённые версии и предлагать как
-хостируемый сервис нельзя. Использует ccxt (MIT), см. [`NOTICE`](https://github.com/byttrade-org/bytx/blob/main/NOTICE).
+bytx — открытый код под [Apache License 2.0](https://github.com/byttrade-org/bytx/blob/main/LICENSE): используйте, изменяйте и включайте в свои
+продукты, в том числе коммерческие. Использует ccxt (MIT), см. [`NOTICE`](https://github.com/byttrade-org/bytx/blob/main/NOTICE).
 Не является финансовой рекомендацией; торговля криптовалютой связана с риском потерь.

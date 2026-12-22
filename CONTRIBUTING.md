@@ -32,4 +32,4 @@ These are the same checks CI runs.
 
 ## License of contributions
 
-bytx is distributed under the [BYTtrade Source-Available License](LICENSE). By opening a pull request you agree that your contribution is distributed under the same license.
+bytx is distributed under the [Apache License 2.0](LICENSE). By opening a pull request you agree that your contribution is distributed under the same license.

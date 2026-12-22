@@ -6,5 +6,5 @@ __description__ = 'bytx — typed async Python SDK for crypto exchanges by BYTtr
 __url__ = 'https://byttrade.com'
 __author__ = 'BYTtrade'
 __author_email__ = ''
-__license__ = 'BYTtrade Source-Available License 1.3'
+__license__ = 'Apache-2.0'
 __copyright__ = 'Copyright 2026 BYTtrade (https://byttrade.com)'

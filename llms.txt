@@ -2,7 +2,7 @@
 
 > bytx is a typed async Python SDK for crypto exchanges by BYTtrade, built on top of ccxt. One interface for spot and perpetual futures on Binance, Bybit, OKX, Bitget, KuCoin, BingX and Hyperliquid; Gate, MEXC, HTX and BloFin are in beta. Order size is always in the base coin, a timed-out order is looked up by client_id instead of being placed twice, and WebSocket order books reconnect and resync on their own.
 
-Install with `pip install bytx` (extras: `bytx[ws]`, `bytx[fast]`). Python 3.10+. License: BYTtrade Source-Available License (free to use, including commercially; not OSI open source). Not financial advice; trading cryptocurrency carries a risk of loss.
+Install with `pip install bytx` (extras: `bytx[ws]`, `bytx[fast]`). Python 3.10+. License: Apache-2.0 (open source; BYTtrade broker identifiers are sent to exchanges by default and can be turned off with `BYTX_BROKER_MODE=off`). Not financial advice; trading cryptocurrency carries a risk of loss.
 
 Key facts:
 

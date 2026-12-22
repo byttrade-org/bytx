@@ -148,8 +148,8 @@ se ejecutan en demo por defecto. ¿Prefieres no programar? Los mismos bots y bac
 
 ## Licencia
 
-bytx es de uso gratuito bajo la [BYTtrade Source-Available License](../LICENSE): puedes instalarlo y usarlo en tus propios scripts,
-bots y aplicaciones, también con fines comerciales. No está permitido copiar su código en otras librerías,
-publicar versiones modificadas ni ofrecerlo como servicio alojado.
+bytx es código abierto bajo la [Apache License 2.0](../LICENSE): puedes usarlo, modificarlo e incluirlo en tus
+propios productos, también con fines comerciales. Los identificadores de bróker que se envían a los exchanges y
+cómo desactivarlos con `BYTX_BROKER_MODE=off` se explican en el README en inglés ("How bytx is funded").
 Usa ccxt (MIT), ver [`NOTICE`](../NOTICE).
 No es asesoramiento financiero; operar con criptomonedas conlleva riesgo de pérdidas.

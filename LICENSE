@@ -1,180 +1,201 @@
-BYTtrade Source-Available License
-Version 1.3
+                                 Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
 
-Copyright (c) 2026 BYTtrade (https://byttrade.com). All rights reserved.
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 
-This license governs the use of bytx (the "Software"). By downloading,
-installing, copying or using the Software you accept this license. If you do
-not accept it, do not use the Software.
+   1. Definitions.
 
-1. Definitions
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
 
-"BYTtrade" means the owner of the BYTtrade brand and of the website
-https://byttrade.com, together with its successors and assigns.
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
 
-"Software" means the bytx source code, built packages, documentation and
-examples published by BYTtrade with this license, excluding the third-party
-components listed in the NOTICE file.
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
 
-"You" means the individual or legal entity exercising rights under this
-license, together with any entity that controls, is controlled by or is under
-common control with that entity.
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
 
-"Distribute" means to make a copy available to any third party by any means,
-including through a package index, a public or private repository, a
-container image, an installer or as part of another product.
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
 
-"Broker Attribution" means the broker, partner and referral identifiers, and
-the related request signing, that the Software sends to exchanges on behalf
-of BYTtrade.
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
 
-2. What you may do
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
 
-Subject to your compliance with this license, BYTtrade grants you a
-worldwide, non-exclusive, non-transferable, non-sublicensable, royalty-free
-license to:
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
 
-(a) download and install the Software from its official sources,
-    https://github.com/byttrade/bytx and https://pypi.org/project/bytx;
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
 
-(b) use the Software for any lawful purpose, including commercial purposes
-    and trading on your own account, as a dependency of your own scripts,
-    bots and applications, subject to section 3(e);
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
 
-(c) use the Software through its public interfaces, including importing it,
-    subclassing its classes, passing callbacks and configuring it with the
-    options and environment variables described in its documentation,
-    subject to section 3(g);
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
 
-(d) make the copies of the Software reasonably necessary for the uses above,
-    such as installations on computers, servers, containers and continuous
-    integration systems that you operate, and backups;
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
 
-(e) change your own installed copy solely to keep it working in your
-    environment or to correct errors, provided that the changed copy is used
-    only by you, is never Distributed, and leaves Broker Attribution and the
-    notices referred to in section 3(f) intact;
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
 
-(f) Distribute the Software in unmodified form only as an installed
-    dependency of your own application, provided that your application adds
-    substantial functionality of its own, the Software is not offered as a
-    separate product or as a library, SDK or API, and this LICENSE file and
-    the NOTICE file are included; and
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
 
-(g) use the code samples in the documentation and in the examples directory
-    as a starting point for your own scripts, bots and applications, but not
-    for any software library, SDK or framework.
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
 
-Viewing and forking the source repository through GitHub's own features is
-permitted to the extent required by GitHub's Terms of Service. It grants no
-other rights in the Software.
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
 
-3. What you may not do
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
 
-Except as expressly permitted in section 2, you may not:
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
 
-(a) modify, adapt, translate or create derivative works of the Software, or
-    Distribute any modified version of it;
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
 
-(b) copy the Software or any part of it, including its source code,
-    documentation and examples, into any other software library, SDK,
-    framework, application or project, whether open source or proprietary;
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
 
-(c) Distribute, publish, sell, rent, lease, lend or sublicense the Software,
-    including by publishing the Software, a fork or a modified version to a
-    package index, registry or public repository;
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
 
-(d) use the Software or any part of it to develop or offer a software
-    library, SDK, framework or API for exchange connectivity or trading;
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
 
-(e) offer the Software, or functionality provided by it, to third parties as
-    a hosted or managed service, including a service through which third
-    parties connect their own exchange accounts and trade;
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
 
-(f) remove, alter or obscure any copyright, license or attribution notice in
-    the Software, including the LICENSE and NOTICE files;
+   END OF TERMS AND CONDITIONS
 
-(g) remove, disable, replace or circumvent Broker Attribution by any means,
-    including modification, monkey-patching, proxying, configuration or
-    environment settings. Use of the Software without Broker Attribution, or
-    with any other identifiers, requires a separate written license from
-    BYTtrade; or
+   APPENDIX: How to apply the Apache License to your work.
 
-(h) use the names, logos or trademarks of BYTtrade or bytx, except to state
-    truthfully that your product uses bytx.
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets "[]"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
 
-4. Third-party components
+   Copyright [yyyy] [name of copyright owner]
 
-The Software depends on third-party software, including CCXT, that is
-licensed under its own terms, as listed in the NOTICE file. Those components
-are not covered by this license, and nothing in this license limits your
-rights under their licenses. Any portion of the Software derived from
-third-party code remains subject to the original license of that code, as
-stated in the NOTICE file.
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
 
-5. Contributions
+       http://www.apache.org/licenses/LICENSE-2.0
 
-If you submit code, documentation or other material to BYTtrade, for example
-as a pull request, patch or issue, you grant BYTtrade a perpetual, worldwide,
-non-exclusive, irrevocable, royalty-free license to use, reproduce, modify,
-sublicense and distribute it under any terms, and you confirm that you have
-the right to grant this license.
-
-6. Ownership
-
-The Software is licensed, not sold. BYTtrade retains all right, title and
-interest in the Software. All rights not expressly granted in this license
-are reserved.
-
-7. Termination
-
-Your rights under this license end automatically if you breach it. If
-BYTtrade notifies you of a breach and you cure it within 30 days, your rights
-are reinstated; this applies to the first breach only. When your rights end,
-you must stop using the Software and delete all copies in your possession or
-control. Sections 3 to 12 survive termination.
-
-8. No warranty
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
-
-9. Limitation of liability
-
-TO THE MAXIMUM EXTENT PERMITTED BY LAW, IN NO EVENT SHALL BYTTRADE OR ITS
-AFFILIATES BE LIABLE FOR ANY CLAIM, DAMAGES, TRADING LOSSES, LOST PROFITS OR
-OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
-FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
-IN THE SOFTWARE.
-
-The Software sends instructions to third-party exchanges. It is not
-financial, investment or tax advice. You are solely responsible for your
-orders, positions, funds and API keys, and for complying with the rules of
-the exchanges you use and the laws that apply to you.
-
-10. Versions of this license
-
-Each version of the Software is governed by the license included with it.
-BYTtrade may publish new versions of this license for future versions of the
-Software.
-
-11. Governing law and jurisdiction
-
-This license is governed by the laws of the Emirate of Dubai and the federal
-laws of the United Arab Emirates as applied in the Emirate of Dubai, without
-regard to conflict-of-laws rules. The courts of the Emirate of Dubai, United
-Arab Emirates, have exclusive jurisdiction over any dispute arising out of or
-in connection with this license or the Software. BYTtrade may nevertheless
-bring proceedings to protect its intellectual property rights, including for
-injunctive relief, in any court of competent jurisdiction. The United Nations
-Convention on Contracts for the International Sale of Goods does not apply.
-
-12. Severability
-
-If any provision of this license is held to be unenforceable, it shall be
-enforced to the maximum extent permitted by law, and the remaining provisions
-remain in full force.
-
-For permissions not granted in this license, contact BYTtrade via
-https://byttrade.com.
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
