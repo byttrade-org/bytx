@@ -141,7 +141,7 @@ except errors.OrderStatusUnknown as e:
 
 ## 许可证
 
-bytx 依据 [BYTtrade Source-Available License](../LICENSE) 免费使用：你可以安装它，并在自己的脚本、机器人和应用中使用，包括商业用途。
-不允许将其代码复制到其他库、发布修改版本，或将其作为托管服务提供。
+bytx 以 [Apache License 2.0](../LICENSE) 开源：你可以使用、修改并将其纳入自己的产品，包括商业用途。
+发送给交易所的经纪商标识以及如何通过 `BYTX_BROKER_MODE=off` 关闭，请见英文 README 的 "How bytx is funded" 一节。
 使用了 ccxt（MIT），见 [`NOTICE`](../NOTICE)。
 不构成投资建议；加密货币交易存在亏损风险。
