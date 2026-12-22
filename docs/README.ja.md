@@ -148,8 +148,8 @@ except errors.OrderStatusUnknown as e:
 
 ## ライセンス
 
-bytx は [BYTtrade Source-Available License](../LICENSE) のもとで無料で利用できます。自分のスクリプト、ボット、アプリケーションに
-インストールして使うことができ、商用利用も可能です。コードを他のライブラリに複製すること、改変版を公開すること、
-ホスティングサービスとして提供することは禁止されています。
+bytx は [Apache License 2.0](../LICENSE) のオープンソースです。商用を含め、利用・改変・自分の製品への組み込みが可能です。
+取引所に送信されるブローカー ID と、`BYTX_BROKER_MODE=off` による無効化については英語版 README の
+「How bytx is funded」を参照してください。
 ccxt(MIT)を使用しています。[`NOTICE`](../NOTICE) を参照。
 投資助言ではありません。暗号資産の取引には損失のリスクがあります。
