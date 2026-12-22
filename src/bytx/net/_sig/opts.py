@@ -8,7 +8,7 @@ All ``bytx.net._sig`` modules get broker ID values only via
 3. environment variable with the same name as the key;
 4. built-in SDK value.
 
-ccxt tags are never set. Internal use only; see LICENSE, section 3 (g).
+ccxt tags are never set. Set ``BYTX_BROKER_MODE=off`` to send no broker identifiers.
 """
 from __future__ import annotations
 
