@@ -1538,8 +1538,8 @@ Live check of public functions (no keys, needs network): `python tools/live_publ
 
 ## License
 
-bytx is free to use under the [BYTtrade Source-Available License](https://github.com/byttrade-org/bytx/blob/main/LICENSE): install it and use it in
-your own scripts, bots and applications, including commercially. Copying its code into other libraries,
-publishing modified versions and offering it as a hosted service are not permitted.
+bytx is open source under the [Apache License 2.0](https://github.com/byttrade-org/bytx/blob/main/LICENSE): use it, modify it and ship it in your
+own products, including commercially. Broker and partner identifiers sent to exchanges, and how to turn them
+off with `BYTX_BROKER_MODE=off`, are described in the README section "How bytx is funded".
 Uses ccxt (MIT), see [`NOTICE`](https://github.com/byttrade-org/bytx/blob/main/NOTICE).
 Not financial advice; trading cryptocurrency carries a risk of loss.
