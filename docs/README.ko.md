@@ -147,8 +147,8 @@ except errors.OrderStatusUnknown as e:
 
 ## 라이선스
 
-bytx는 [BYTtrade Source-Available License](../LICENSE)에 따라 무료로 사용할 수 있습니다. 자신의 스크립트, 봇, 애플리케이션에 설치해
-사용할 수 있으며 상업적 용도도 허용됩니다. 코드를 다른 라이브러리에 복사하거나, 수정한 버전을 배포하거나,
-호스팅 서비스로 제공하는 것은 허용되지 않습니다.
+bytx는 [Apache License 2.0](../LICENSE) 오픈 소스입니다. 상업적 용도를 포함해 사용, 수정, 자신의 제품에 포함하는 것이
+모두 가능합니다. 거래소로 전송되는 브로커 ID와 `BYTX_BROKER_MODE=off`로 끄는 방법은 영어 README의
+"How bytx is funded"를 참고하세요.
 ccxt(MIT)를 사용합니다. [`NOTICE`](../NOTICE) 참고.
 투자 조언이 아닙니다. 암호화폐 거래에는 손실 위험이 따릅니다.
