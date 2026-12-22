@@ -4,7 +4,7 @@
 
 [![PyPI](https://img.shields.io/pypi/v/bytx)](https://pypi.org/project/bytx/)
 [![Python](https://img.shields.io/pypi/pyversions/bytx)](https://pypi.org/project/bytx/)
-[![License](https://img.shields.io/badge/license-source--available-blue)](https://github.com/byttrade-org/bytx/blob/main/LICENSE)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue)](https://github.com/byttrade-org/bytx/blob/main/LICENSE)
 
 A typed **async** Python SDK for crypto exchanges. One interface for spot and perpetual futures on
 Binance, Bybit, OKX, BingX, Hyperliquid, KuCoin, Bitget; in beta: Gate, MEXC, HTX, BloFin (spot and USDT-M futures).
@@ -177,7 +177,7 @@ bytx never retries an order. It looks the order up by `client_id` and returns wh
 Yes. Market data needs no keys, `paper=True` trades on the live order book with virtual money, and `demo=True` uses the exchange's demo account or testnet.
 
 **Is bytx open source?**
-The code is public and free to use, including commercially, under the BYTtrade Source-Available License. It is not an OSI open-source license: copying the code into other libraries, modified versions and hosted services are not permitted.
+Yes, under the Apache License 2.0: use it, modify it and ship it in your own products, including commercially. See [How bytx is funded](#how-bytx-is-funded) for the broker identifiers the SDK sends and how to turn them off.
 
 ## Contributing and support
 
@@ -187,9 +187,20 @@ The code is public and free to use, including commercially, under the BYTtrade S
 
 If bytx saves you from computing contract sizes by hand, a ⭐ helps other developers find it.
 
+## How bytx is funded
+
+bytx is free. BYTtrade earns from exchange partner programs: on supported exchanges the SDK sends BYTtrade's
+broker and partner identifiers with your orders, and the exchange shares part of its standard trading fee with
+BYTtrade. Your fees stay the exchange's standard ones. On Hyperliquid a builder fee of 0.03% is added only after
+you approve it in Hyperliquid yourself; without approval orders go through without it.
+
+To turn all of this off, set `BYTX_BROKER_MODE=off`.
+
+Want more than the SDK? [byttrade.com](https://byttrade.com) has fee cashback, no-code bots, a spread scanner,
+an MCP basket for Claude and Cursor, and a strategy simulator.
+
 ## License
 
-Free to use under the [BYTtrade Source-Available License](https://github.com/byttrade-org/bytx/blob/main/LICENSE),
-including commercially; copying the code into other libraries, modified versions and hosted services are not
-permitted. Uses ccxt (MIT), see [`NOTICE`](https://github.com/byttrade-org/bytx/blob/main/NOTICE).
+bytx is open source under the [Apache License 2.0](https://github.com/byttrade-org/bytx/blob/main/LICENSE): use it, modify it and ship it in your own
+products, including commercially. Uses ccxt (MIT), see [`NOTICE`](https://github.com/byttrade-org/bytx/blob/main/NOTICE).
 Not financial advice; trading cryptocurrency carries a risk of loss.
