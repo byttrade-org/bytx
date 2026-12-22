@@ -1,12 +1,12 @@
 bytx
 Copyright (c) 2026 BYTtrade (https://byttrade.com). All rights reserved.
-Licensed under the BYTtrade Source-Available License 1.2, see LICENSE.
+Licensed under the Apache License, Version 2.0, see LICENSE.
 
 Third-party software
 --------------------
 
 bytx depends on the third-party packages below. They are installed separately
-from bytx, are not covered by the BYTtrade Source-Available License and remain
+from bytx, are not covered by the bytx license and remain
 under their own licenses. Optional extras listed in pyproject.toml are
 likewise governed by their own licenses.
 
