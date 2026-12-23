@@ -387,7 +387,7 @@ async def recover_position(journal: 'PositionJournal', ex: Any, symbol: str, sid
     def add(ts: int, rank: str, ev: JournalEvent) -> None:
         events.append((int(ts or 0), _RANK[rank], ev))
 
-    common = dict(bot_id=journal.bot_id, exchange=name, symbol=sym, position_side=side)
+    common: dict[str, Any] = dict(bot_id=journal.bot_id, exchange=name, symbol=sym, position_side=side)
     order_verdicts: dict[str, OriginVerdict] = {}
     by_id = {o.id: o for o in orders}
     for o in orders:
@@ -395,7 +395,7 @@ async def recover_position(journal: 'PositionJournal', ex: Any, symbol: str, sid
         v = verdict(o.id, o.client_id, info)
         order_verdicts[o.id] = v
         trig = o.trigger_price
-        base = dict(common, role=v.role, level_id=v.level_id, exchange_order_id=o.id, client_order_id=o.client_id,
+        base: dict[str, Any] = dict(common, role=v.role, level_id=v.level_id, exchange_order_id=o.id, client_order_id=o.client_id,
                     side=o.side, amount=o.size, order_type=o.type or None, trigger_price=trig,
                     reduce_only=o.reduce_only)
         add(_order_ts(o), 'placed', JournalEvent(pid, 'placed', v.origin, ts=_order_ts(o),
