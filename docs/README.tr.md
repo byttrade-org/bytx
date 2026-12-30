@@ -150,8 +150,8 @@ varsayılan olarak demo ortamında çalışır. Kod yazmak istemiyor musunuz? Ay
 
 ## Lisans
 
-bytx, [BYTtrade Source-Available License](../LICENSE) kapsamında ücretsiz kullanılabilir: kendi betiklerinize, botlarınıza ve
-uygulamalarınıza, ticari amaçlar dahil, kurup kullanabilirsiniz. Kodunu başka kütüphanelere kopyalamak,
-değiştirilmiş sürümlerini yayımlamak ve barındırılan bir hizmet olarak sunmak yasaktır.
+bytx, [Apache License 2.0](../LICENSE) kapsamında açık kaynaktır: ticari amaçlar dahil kullanabilir, değiştirebilir
+ve kendi ürünlerinize dahil edebilirsiniz. Borsalara gönderilen broker kimlikleri ve `BYTX_BROKER_MODE=off` ile
+nasıl kapatılacakları İngilizce README'deki "How bytx is funded" bölümünde açıklanır.
 ccxt (MIT) kullanır, bkz. [`NOTICE`](../NOTICE).
 Yatırım tavsiyesi değildir; kripto para ticareti kayıp riski taşır.
