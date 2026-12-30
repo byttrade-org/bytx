@@ -159,6 +159,8 @@ The full guide — every method, exchange specifics, errors, recovery after a re
 [Integrations](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.md#integrations-tradingview-telegramdiscord-prometheus-opentelemetry) ·
 [Errors](https://github.com/byttrade-org/bytx/blob/main/docs/GUIDE.md#errors)
 
+**Articles:** [TimeoutError doesn't mean "the order failed"](https://dev.to/aleks0x390/timeouterror-doesnt-mean-the-order-failed-how-a-bot-opens-the-same-position-twice-17k5) · [Планировал потерять $50, потерял $61](https://vc.ru/crypto/3346061-planiroval-poteryat-50-poteryal-61-chto-zabyvaet-formula-risk-delit-na-stop) (RU)
+
 ## FAQ
 
 **Is bytx a replacement for ccxt?**
