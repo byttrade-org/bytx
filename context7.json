@@ -1,0 +1,29 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "bytx",
+  "description": "Typed async Python SDK for crypto exchanges, built on ccxt. One interface for spot and perpetual futures on Binance, Bybit, OKX, Bitget, KuCoin, BingX and Hyperliquid; Gate, MEXC, HTX and BloFin in beta.",
+  "folders": [
+    "docs",
+    "examples"
+  ],
+  "excludeFolders": [
+    "docs/media"
+  ],
+  "excludeFiles": [
+    "README.ru.md",
+    "README.zh-CN.md",
+    "README.es.md",
+    "README.pt-BR.md",
+    "README.ja.md",
+    "README.ko.md",
+    "README.tr.md",
+    "GUIDE.ru.md"
+  ],
+  "rules": [
+    "size= is always in the base coin; use notional= for an amount in USDT",
+    "Pass margin_mode='cross' or 'isolated' for OKX and Bitget perpetuals",
+    "On errors.OrderStatusUnknown never place the order again: call ex.find_order(e.symbol, e.client_order_id)",
+    "Use paper=True or demo=True in examples that place orders",
+    "Create clients with async with create_exchange(...) so that connections are closed"
+  ]
+}
